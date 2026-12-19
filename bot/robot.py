@@ -16,8 +16,13 @@ Strategy (momentum + personality):
 Settings (env vars, all optional):
   ROBOT_ENABLED (default "1"), ROBOT_INTERVAL_HOURS (4), ROBOT_TAKE_PROFIT (10),
   ROBOT_STOP_LOSS (5), ROBOT_MAX_HOLD_HOURS (48), MOONBOT_MODEL.
-  LLM: uses Claude if ANTHROPIC_API_KEY is set (default model claude-haiku-5-5),
-  otherwise the existing OPENAI key (default model gpt-4o-mini).
+  LLM, first one configured wins:
+    MOONBOT_API_KEY + MOONBOT_BASE_URL + MOONBOT_MODEL: any OpenAI-compatible
+      endpoint, e.g. free tiers on Groq (https://api.groq.com/openai/v1),
+      OpenRouter (https://openrouter.ai/api/v1) or Gemini
+      (https://generativelanguage.googleapis.com/v1beta/openai)
+    ANTHROPIC_API_KEY: Claude (default model claude-haiku-5-5)
+    OPENAI: OpenAI (default model gpt-4o-mini)
   Also uses WALLET_GAME_CHAT_ID.
 
 Commands: /robot (status), /robotgo (make it decide now).
@@ -44,7 +49,15 @@ TAKE_PROFIT = float(os.environ.get("ROBOT_TAKE_PROFIT", "10"))
 STOP_LOSS = float(os.environ.get("ROBOT_STOP_LOSS", "5"))
 MAX_HOLD_HOURS = float(os.environ.get("ROBOT_MAX_HOLD_HOURS", "48"))
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY")
-MODEL = os.environ.get("MOONBOT_MODEL", "claude-haiku-5-5" if ANTHROPIC_KEY else "gpt-4o-mini")
+CUSTOM_KEY = os.environ.get("MOONBOT_API_KEY")
+CUSTOM_BASE = (os.environ.get("MOONBOT_BASE_URL") or "").rstrip("/")
+if CUSTOM_KEY and CUSTOM_BASE:
+    LLM_URL, LLM_KEY, DEFAULT_MODEL = CUSTOM_BASE + "/chat/completions", CUSTOM_KEY, ""
+elif ANTHROPIC_KEY:
+    LLM_URL, LLM_KEY, DEFAULT_MODEL = None, None, "claude-haiku-5-5"
+else:
+    LLM_URL, LLM_KEY, DEFAULT_MODEL = "https://api.openai.com/v1/chat/completions", OPENAI, "gpt-4o-mini"
+MODEL = os.environ.get("MOONBOT_MODEL", DEFAULT_MODEL)
 CHECK_EVERY_SECONDS = 300
 
 STATE_KEY = "{chat_id}_robot_state"
@@ -124,8 +137,10 @@ def _top_gainers(limit=5):
 
 def _ask_moonbot(candidates):
     """Ask the LLM to pick one candidate and explain in character. Returns (symbol, line)."""
-    if not ANTHROPIC_KEY and not OPENAI:
-        raise RuntimeError("no LLM key (ANTHROPIC_API_KEY or OPENAI)")
+    if not (CUSTOM_KEY and CUSTOM_BASE) and not ANTHROPIC_KEY and not OPENAI:
+        raise RuntimeError("no LLM configured")
+    if not MODEL:
+        raise RuntimeError("set MOONBOT_MODEL for the custom endpoint")
     listing = "\n".join(f"- {c['symbol'].upper()} ({c['name']}): +{c['change_24h']}% in 24h"
                         for c in candidates)
     system = ("You are MoonBot, a cocky, funny robot crypto trader in a friendly Telegram "
@@ -135,7 +150,7 @@ def _ask_moonbot(candidates):
             "\n\nPick exactly ONE. Reply with JSON only: "
             '{"coin": "<symbol from the list>", "line": "<one or two sentences of trash talk '
             'explaining your pick, max 200 characters>"}')
-    if ANTHROPIC_KEY:
+    if LLM_URL is None:
         resp = requests.post(
             "https://api.anthropic.com/v1/messages",
             headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
@@ -147,10 +162,9 @@ def _ask_moonbot(candidates):
         text = "".join(b.get("text", "") for b in resp.json().get("content", []))
         return _parse_pick(text, candidates)
     resp = requests.post(
-        "https://api.openai.com/v1/chat/completions",
-        headers={"Authorization": "Bearer " + OPENAI, "Content-Type": "application/json"},
-        json={"model": MODEL, "temperature": 0.9, "max_tokens": 150,
-              "response_format": {"type": "json_object"},
+        LLM_URL,
+        headers={"Authorization": "Bearer " + LLM_KEY, "Content-Type": "application/json"},
+        json={"model": MODEL, "temperature": 0.9, "max_tokens": 200,
               "messages": [{"role": "system", "content": system},
                            {"role": "user", "content": user}]},
         timeout=30)
