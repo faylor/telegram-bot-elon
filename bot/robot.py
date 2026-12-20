@@ -37,7 +37,8 @@ import requests
 from aiogram import types
 
 from .bot import bot, dp, r
-from .settings import WALLET_GAME_CHAT_ID, SCORE_KEY, PRICES_IN, MAX_TRADES, FEE, OPENAI
+from .settings import WALLET_GAME_CHAT_ID, SCORE_KEY, PRICES_IN, MAX_TRADES, FEE
+from . import llm
 from .prices import get_bn_price, round_sense
 from .virtualwallet import (get_user_bag_score, user_spent_usd, is_account_locked,
                             update_parking, get_users_live_value)
@@ -48,16 +49,6 @@ INTERVAL_HOURS = float(os.environ.get("ROBOT_INTERVAL_HOURS", "4"))
 TAKE_PROFIT = float(os.environ.get("ROBOT_TAKE_PROFIT", "10"))
 STOP_LOSS = float(os.environ.get("ROBOT_STOP_LOSS", "5"))
 MAX_HOLD_HOURS = float(os.environ.get("ROBOT_MAX_HOLD_HOURS", "48"))
-ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY")
-CUSTOM_KEY = os.environ.get("MOONBOT_API_KEY")
-CUSTOM_BASE = (os.environ.get("MOONBOT_BASE_URL") or "").rstrip("/")
-if CUSTOM_KEY and CUSTOM_BASE:
-    LLM_URL, LLM_KEY, DEFAULT_MODEL = CUSTOM_BASE + "/chat/completions", CUSTOM_KEY, ""
-elif ANTHROPIC_KEY:
-    LLM_URL, LLM_KEY, DEFAULT_MODEL = None, None, "claude-haiku-5-5"
-else:
-    LLM_URL, LLM_KEY, DEFAULT_MODEL = "https://api.openai.com/v1/chat/completions", OPENAI, "gpt-4o-mini"
-MODEL = os.environ.get("MOONBOT_MODEL", DEFAULT_MODEL)
 CHECK_EVERY_SECONDS = 300
 
 STATE_KEY = "{chat_id}_robot_state"
@@ -137,10 +128,6 @@ def _top_gainers(limit=5):
 
 def _ask_moonbot(candidates):
     """Ask the LLM to pick one candidate and explain in character. Returns (symbol, line)."""
-    if not (CUSTOM_KEY and CUSTOM_BASE) and not ANTHROPIC_KEY and not OPENAI:
-        raise RuntimeError("no LLM configured")
-    if not MODEL:
-        raise RuntimeError("set MOONBOT_MODEL for the custom endpoint")
     listing = "\n".join(f"- {c['symbol'].upper()} ({c['name']}): +{c['change_24h']}% in 24h"
                         for c in candidates)
     system = ("You are MoonBot, a cocky, funny robot crypto trader in a friendly Telegram "
@@ -150,26 +137,7 @@ def _ask_moonbot(candidates):
             "\n\nPick exactly ONE. Reply with JSON only: "
             '{"coin": "<symbol from the list>", "line": "<one or two sentences of trash talk '
             'explaining your pick, max 200 characters>"}')
-    if LLM_URL is None:
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
-                     "content-type": "application/json"},
-            json={"model": MODEL, "max_tokens": 200, "system": system,
-                  "messages": [{"role": "user", "content": user}]},
-            timeout=30)
-        resp.raise_for_status()
-        text = "".join(b.get("text", "") for b in resp.json().get("content", []))
-        return _parse_pick(text, candidates)
-    resp = requests.post(
-        LLM_URL,
-        headers={"Authorization": "Bearer " + LLM_KEY, "Content-Type": "application/json"},
-        json={"model": MODEL, "temperature": 0.9, "max_tokens": 200,
-              "messages": [{"role": "system", "content": system},
-                           {"role": "user", "content": user}]},
-        timeout=30)
-    resp.raise_for_status()
-    return _parse_pick(resp.json()["choices"][0]["message"]["content"], candidates)
+    return _parse_pick(llm.chat(system, user, max_tokens=200, temperature=0.9), candidates)
 
 
 def _parse_pick(text, candidates):

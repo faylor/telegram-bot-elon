@@ -197,7 +197,7 @@ async def sendFoxImage(message: types.Message):
     url = get_a_fox()
     await bot.send_photo(chat_id=message.chat.id, photo=url)
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['pix ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'pix ([\s0-9.,a-zA-Z]*)']))
 async def get_pix(message: types.Message, regexp_command):
     name = regexp_command.group(1)
     url = search_pix(name)
@@ -210,7 +210,7 @@ async def get_pix(message: types.Message, regexp_command):
 async def send_red(message: types.Message, regexp_command):
     await bot.send_sticker(chat_id=message.chat.id, sticker="https://tenor.com/view/spacex-fail-landing-explosion-explode-gif-19509668")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['jelly([\sa-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'jelly([\sa-zA-Z]*)']))
 async def send_jelly(message: types.Message, regexp_command):
     name = regexp_command.group(1)
     await bot.send_message(chat_id=message.chat.id, text=f'Hello {name}, you have Jelly Hands. Love Elon. Kisses.')

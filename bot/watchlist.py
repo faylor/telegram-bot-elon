@@ -61,7 +61,7 @@ async def send_price_of(message: types.Message, regexp_command):
         logging.warn("Could convert saved point:" + str(e))
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['whenlambo([\s0-9a-zA-Z]*)', 'lambo([\s0-9a-zA-Z]*)', 'prices([\s0-9a-zA-Z]*)', '\$([\s0-9a-zA-Z]*)', '\£([\s0-9a-zA-Z]*)', '\€([\s0-9a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'whenlambo([\s0-9a-zA-Z]*)', r'lambo([\s0-9a-zA-Z]*)', r'prices([\s0-9a-zA-Z]*)', r'\$([\s0-9a-zA-Z]*)', r'\£([\s0-9a-zA-Z]*)', r'\€([\s0-9a-zA-Z]*)']))
 async def sorted_prices(message: types.Message, regexp_command):
     try:
         order_by = regexp_command.group(1)
