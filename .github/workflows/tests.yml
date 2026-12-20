@@ -11,3 +11,19 @@ jobs:
       # The game logic tests need only the standard library and pytest,
       # so skip installing the bot's dependencies.
       - run: uv run --no-project --with pytest pytest -q
+
+  # Imports the whole bot with the locked dependencies, so a library change that
+  # breaks startup (like urllib3 2.x dropping method_whitelist) fails here, not on Heroku.
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-default-groups
+      - name: Import every module
+        env:
+          TELEGRAM_BOT: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          HEROKU_APP_NAME: ci-check
+          PORT: "5000"
+          REDIS_URL: redis://localhost:6379
+        run: uv run --no-sync python -c "import bot.bot; print('bot imports OK')"

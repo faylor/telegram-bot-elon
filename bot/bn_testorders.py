@@ -40,12 +40,17 @@ class BnOrder():
     def __init__(self) -> None:
         self.chat_id = BN_CHAT_ID_GROUP
         # self.chat_id = BN_CHAT_ID 
-        self.client = Client(BN_API_KEY, BN_API_SECRET)
-        # self.client = Client(BN_TEST_API_KEY, BN_TEST_API_SECRET)
-        # self.client.API_URL = 'https://testnet.binance.vision/api'
-        self.client.PUBLIC_API_VERSION = "v3"
-        self.bm = bn_UserSocket(self.client)
         self.tso = None
+        # Client() pings Binance. If Binance is down or blocks the region, run
+        # without trading rather than crash the whole bot at startup.
+        try:
+            self.client = Client(BN_API_KEY, BN_API_SECRET)
+            self.client.PUBLIC_API_VERSION = "v3"
+            self.bm = bn_UserSocket(self.client)
+        except Exception as e:
+            logging.warning("Binance unavailable, trading commands disabled: %s", e)
+            self.client = None
+            self.bm = None
         
     def process_message(self, msg):
         try:

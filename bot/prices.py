@@ -7,13 +7,13 @@ import os
 import json
 from aiogram import types
 from requests.adapters import HTTPAdapter
-from requests.packages.urllib3.util.retry import Retry
+from urllib3.util.retry import Retry
 import redis
 
 retry_strategy = Retry(
     total=1,
     status_forcelist=[500, 502, 503, 504],
-    method_whitelist=["HEAD", "GET", "OPTIONS"],
+    allowed_methods=["HEAD", "GET", "OPTIONS"],  # urllib3 2.x name (was method_whitelist)
     backoff_factor=1
 )
 adapter = HTTPAdapter(max_retries=retry_strategy)
