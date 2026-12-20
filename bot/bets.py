@@ -535,4 +535,13 @@ async def call_complete(message: types.Message, regexp_command):
 
 @dp.message_handler(commands=['models'])
 async def openai_models(message: types.Message):
-    await message.reply("AI model in use: " + llm.describe())
+    text = "AI model in use: " + llm.describe()
+    try:
+        ids = await asyncio.get_event_loop().run_in_executor(None, llm.available_models)
+        if ids:
+            text += "\n\nThis key can use:\n" + "\n".join(ids[:40])
+        elif llm.PROVIDER in ("custom", "openai"):
+            text += "\n\nThis key can't use any models. Check model permissions on the provider's console."
+    except Exception as e:
+        text += "\n\nCouldn't list models: " + str(e)[:300]
+    await message.reply(text)

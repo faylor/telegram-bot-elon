@@ -58,6 +58,16 @@ def describe():
     return f"{PROVIDER} · {MODEL or '(set MOONBOT_MODEL)'}"
 
 
+def available_models(timeout=15):
+    """Model IDs the configured key can use (OpenAI-compatible /models). Raises on failure."""
+    if PROVIDER not in ("custom", "openai"):
+        return []
+    url = _URL.rsplit("/chat/completions", 1)[0] + "/models"
+    resp = requests.get(url, headers={"Authorization": "Bearer " + _KEY}, timeout=timeout)
+    _check(resp)
+    return sorted(m.get("id", "") for m in resp.json().get("data", []))
+
+
 def chat(system, user, max_tokens=300, temperature=0.7, timeout=30):
     """Send one system+user prompt and return the reply text. Raises on failure."""
     if PROVIDER is None:
