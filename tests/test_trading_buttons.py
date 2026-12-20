@@ -3,6 +3,7 @@ Needs the bot's dependencies and env, so it runs in CI's 'import' job."""
 import unittest
 
 try:
+    import bot.bot  # noqa: F401  (load the app first, as in production)
     from bot import trading as t
     WHY = ""
 except (Exception, SystemExit) as e:  # no aiogram / bot settings in the bare test job
