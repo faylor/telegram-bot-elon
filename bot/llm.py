@@ -84,12 +84,20 @@ def chat(system, user, max_tokens=300, temperature=0.7, timeout=30):
             timeout=timeout)
         _check(resp)
         return "".join(b.get("text", "") for b in resp.json().get("content", []))
+    body = {"model": MODEL, "temperature": temperature, "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}]}
+    if "gpt-oss" in MODEL:
+        # Reasoning model: its thinking counts against max_tokens, so keep it short
+        # and leave room for the actual reply.
+        body["reasoning_effort"] = "low"
+        body["max_tokens"] = max(max_tokens, 1500)
     resp = requests.post(
         _URL,
         headers={"Authorization": "Bearer " + _KEY, "Content-Type": "application/json"},
-        json={"model": MODEL, "temperature": temperature, "max_tokens": max_tokens,
-              "messages": [{"role": "system", "content": system},
-                           {"role": "user", "content": user}]},
-        timeout=timeout)
+        json=body, timeout=timeout)
     _check(resp)
-    return resp.json()["choices"][0]["message"]["content"]
+    text = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+    if not text:
+        raise RuntimeError(f"{PROVIDER} returned an empty reply (model {MODEL!r})")
+    return text
