@@ -39,7 +39,8 @@ def get_stream(twits):
 class Twits:
 
     def __init__(self):
-        bearer_token = os.environ["TWITTER_ACCESS_TOKEN"]
+        # Optional: without it the Twitter commands fail, but the rest of the bot runs.
+        bearer_token = os.environ.get("TWITTER_ACCESS_TOKEN", "")
         self.headers = {"Authorization": "Bearer {}".format(bearer_token)}
         self.twitter_search_url = "https://api.twitter.com/2/tweets/search/recent?query={}&{}"
         self.twitter_stream_url = "https://api.twitter.com/2/tweets/search/stream"
@@ -47,7 +48,8 @@ class Twits:
         self.stream: Response = None
     
     def close(self):
-        self.stream.close()
+        if self.stream is not None:
+            self.stream.close()
 
     def search_twitter(self, query, tweet_fields):    
         headers = {"Authorization": "Bearer {}".format(self.bearer_token)}
