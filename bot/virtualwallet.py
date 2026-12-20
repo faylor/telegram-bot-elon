@@ -97,7 +97,7 @@ async def reset_bags(message: types.Message):
             key = key.decode('utf-8')
             js = {"live": 0, PRICES_IN.lower(): 0, "trades": 0}
             r.set(key, json.dumps(js))
-        await message.reply(f'Ok emptied all bags, enjoy. Reset funds with /gimme')
+        await message.reply(f'Ok emptied all bags, enjoy. Reset funds with /gimme (everyone gets $1000) or /gimme 5000')
     except Exception as e:
         await message.reply(f'{message.from_user.first_name} Failed to reset score. Contact... meh')
 
@@ -447,10 +447,9 @@ async def check_star(message: types.Message):
 @dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'gimme([\s0-9.]*)']))
 async def add_bag_usd(message: types.Message, regexp_command):
     try:
-        if regexp_command is not None:
-            amount = float(regexp_command.group(1).strip())
-        else: 
-            amount = 10000
+        # Bare /gimme gives the same as a new player's starting bag, so late joiners aren't behind.
+        text = regexp_command.group(1).strip() if regexp_command is not None else ""
+        amount = float(text) if text else 1000
         saves = r.scan_iter(SCORE_KEY.format(chat_id=str(message.chat.id), user_id="*"))   
         for key in saves:
             key = key.decode('utf-8')

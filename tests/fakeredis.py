@@ -36,3 +36,12 @@ class FakeRedis:
 
     def keys(self, pattern="*"):
         return list(self.scan_iter(pattern))
+
+    # Enough of redis-py's transaction() for read-modify-write helpers: the
+    # callback gets a "pipeline" (here just this object) and calls multi() before writing.
+    def multi(self):
+        pass
+
+    def transaction(self, func, *watches, **kwargs):
+        func(self)
+        return []
