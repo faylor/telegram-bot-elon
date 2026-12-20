@@ -292,12 +292,10 @@ def get_bn_price(label, convert="USDT"):
             resp = http.get(url, timeout=(1, 1))
             if resp.status_code == 200:
                 js = resp.json()
-                headers = resp.headers
-                logging.error(headers)
                 price_usd = float(js["price"])
             else:
-                logging.error("Response Failed..." + str(resp.status_code))
-                logging.error("Response Test..." + str(resp.text))
+                # 400 "Invalid symbol" is normal for coins Binance doesn't list.
+                logging.info("Binance price %s%s: %s %s", label, convert, resp.status_code, resp.text)
                 return 0
         else:
             return 0
