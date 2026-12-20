@@ -46,7 +46,9 @@ def _keyboard(items):
 
 
 def _name_keyboard(names):
-    rows = [[KeyboardButton(text=n)] for n in names]
+    # Three per row, like the old bot: the whole list fits on one screen.
+    buttons = [KeyboardButton(text=n) for n in names]
+    rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)]
     rows.append([KeyboardButton(text=DONE)])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, selective=True)
 
