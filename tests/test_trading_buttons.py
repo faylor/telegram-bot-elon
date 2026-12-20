@@ -4,13 +4,14 @@ import unittest
 
 try:
     from bot import trading as t
-except (Exception, SystemExit):  # no aiogram / bot settings in the bare test job
-    t = None
+    WHY = ""
+except (Exception, SystemExit) as e:  # no aiogram / bot settings in the bare test job
+    t, WHY = None, repr(e)
 
 OWNER = "1234567890123"   # longer than real Telegram ids today
 
 
-@unittest.skipIf(t is None, "needs the bot's dependencies")
+@unittest.skipIf(t is None, "needs the bot's dependencies: " + WHY)
 class Callbacks(unittest.TestCase):
     def test_lengths(self):
         datas = [t._cb("put", "pepeusdc", OWNER, 12.5, 14, "1000", "b"),
