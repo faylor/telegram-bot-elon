@@ -41,7 +41,7 @@ class MarketForm(StatesGroup):
     spent = State()  # Will be represented in storage as 'Form:spent'
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'mock ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/mock ([\s0-9.,a-zA-Z]*)']))
 async def test_bn_order(message: types.Message, regexp_command):
     try:
         logging.error("CHAT:" + str(message.chat.id))
@@ -53,7 +53,7 @@ async def test_bn_order(message: types.Message, regexp_command):
         logging.error("START UP ERROR:" + str(e))
         await bot.send_message(chat_id=message.chat.id, text="Failed to Start Stream")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'limit ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/limit ([\s0-9.,a-zA-Z]*)']))
 async def bn_order_start(message: types.Message, regexp_command):
     try:
         all = regexp_command.group(1)
@@ -76,7 +76,7 @@ async def bn_order_start(message: types.Message, regexp_command):
         logging.error("START UP ERROR:" + str(e))
         await bot.send_message(chat_id=message.chat.id, text="Failed to Start Stream")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'tsl ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/tsl ([\s0-9.,a-zA-Z]*)']))
 async def bn_tsl_start(message: types.Message, regexp_command):
     try:
         all = regexp_command.group(1)
@@ -99,7 +99,7 @@ async def bn_tsl_start(message: types.Message, regexp_command):
         await bot.send_message(chat_id=message.chat.id, text="Failed to Start Stream")
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'market ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/market ([\s0-9.,a-zA-Z]*)']))
 async def bn_order_market_buy(message: types.Message, regexp_command, state: FSMContext):
     try:
         all = regexp_command.group(1)
@@ -257,7 +257,7 @@ async def check_open_orders(message: types.Message):
         logging.error("START UP ERROR:" + str(e))
         await bot.send_message(chat_id=message.chat.id, text="Failed to Start Stream")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['checktrades ([0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['^/checktrades ([0-9.,a-zA-Z]*)']))
 async def bn_check_symbol_trades(message: types.Message, regexp_command):
     try:
         symbol = regexp_command.group(1)

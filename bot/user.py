@@ -20,7 +20,7 @@ from bot.settings import (TELEGRAM_BOT, HEROKU_APP_NAME,
 
 from .bot import r, dp
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['userprices ([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['^/userprices ([a-zA-Z]*)']))
 async def set_user_prices(message: types.Message, regexp_command):
     try:
         type = regexp_command.group(1)
