@@ -40,8 +40,9 @@ from .bot import bot, dp, r
 from .settings import WALLET_GAME_CHAT_ID, SCORE_KEY, PRICES_IN, MAX_TRADES, FEE
 from . import llm
 from .prices import get_bn_price, round_sense
-from .virtualwallet import (get_user_bag_score, user_spent_usd, is_account_locked,
+from .virtualwallet import (get_user_bag_score, is_account_locked,
                             update_parking, get_users_live_value)
+from . import gamecore
 
 ROBOT_NAME = "MoonBot 🤖🚀"
 ENABLED = os.environ.get("ROBOT_ENABLED", "1") not in ("0", "false", "False", "")
@@ -160,13 +161,13 @@ async def _buy(chat_id, user_id, symbol, price, line):
         await bot.send_message(chat_id, f"{ROBOT_NAME}: out of trades. Even robots have limits. 😤")
         return None
     spend = float(usd)
-    result = user_spent_usd(chat_id, user_id, spend, symbol)
-    if result is None:
+    bought = gamecore.buy(r, chat_id, user_id, symbol, spend, price)
+    if bought is None:
         return None
-    remaining, trades_count = result
-    coins = spend / price
-    r.set(_holding_key(chat_id, symbol, user_id),
-          json.dumps({PRICES_IN.lower(): price, "coins": coins, "bought_at": time.time()}))
+    trades_count = bought["trades"]
+    position = gamecore.get_position(r, chat_id, symbol, user_id)
+    position["bought_at"] = time.time()  # for the 48h time-out
+    r.set(_holding_key(chat_id, symbol, user_id), json.dumps(position))
     text = (f"{ROBOT_NAME} grabbed <b>{symbol.upper()}</b> @ {round_sense(price)} {PRICES_IN}\n"
             f"Spent {round_sense(spend)} {PRICES_IN} · trades used {trades_count}\n"
             f"<i>{line}</i>\n"
@@ -176,17 +177,14 @@ async def _buy(chat_id, user_id, symbol, price, line):
 
 
 async def _sell(chat_id, user_id, symbol, coins, buy_price, price, reason):
-    sale_usd = coins * price
-    fee = sale_usd * FEE
-    proceeds = sale_usd - fee
-    result = user_spent_usd(chat_id, user_id, -1 * proceeds, symbol)
-    if result is None:
+    sold = gamecore.sell(r, chat_id, user_id, symbol, coins, price, buy_price=buy_price)
+    if "error" in sold:
+        logging.warning("MoonBot sell failed: %s", sold["error"])
         return None
-    new_balance, trades_count = result
-    r.delete(_holding_key(chat_id, symbol, user_id))
+    fee, new_balance, trades_count = sold["fee"], sold["new_balance"], sold["trades"]
     if fee > 0:
         update_parking(chat_id, fee)
-    pnl = proceeds - buy_price * coins
+    pnl = sold["profit_or_loss"]
     pct = (price / buy_price - 1) * 100 if buy_price else 0
     mood = {"profit": "🚀 Too easy, meatbags.",
             "stop": "🔻 Tactical retreat. I meant to do that.",

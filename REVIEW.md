@@ -58,8 +58,38 @@ MoonBot's trading logic was unit-tested with stubs.
 - `from .module import *` everywhere plus circular imports through `bot.py` make the
   code hard to follow and test. Replace with explicit imports / routers.
 - Redis key formats are spread across modules as string literals; centralise them.
-- No tests. The wallet maths (`user_spent_usd`, fees, Free Parking, cards) is the
-  part most worth unit-testing.
+- ~~No tests.~~ Game logic now tested (see Phase 2 progress).
+
+## Phase 2 progress
+
+**Step 1 done (branch `phase2-gamecore-tests`): game logic under test.**
+
+- `bot/keys.py`: Redis key formats and game constants, with no env vars, so they
+  import without a bot token. `settings.py` re-exports them.
+- `bot/gamecore.py`: balances, buy, sell, fees, Free Parking, red shell, ghost swap.
+  Plain functions that take the Redis client, no Telegram. `virtualwallet.py`,
+  `robot.py` (and `bets.py` through the old wrappers) now call it. Redis keys and
+  JSON shapes are unchanged.
+- `tests/`: 30 tests against an in-memory Redis stand-in. Run `python -m pytest`
+  (or `python -m unittest`); GitHub Actions runs them on every push.
+
+Bugs fixed along the way:
+
+| Bug | Effect before |
+|---|---|
+| `.python-version` was gitignored, so never committed | Heroku ignored the 3.11 pin and used its default Python |
+| `/dump` on a coin you don't hold | Crashed (`.decode` on `None`); user got "Fail. You Idiot" |
+| Sale after the holding vanished (e.g. draw_4 between `/dump` and the answer) | Paid out the sale, then noticed the holding was gone |
+| `/dump` checked the coin count from when the command was typed | Could sell more than currently held |
+| Red shell lock set at a whole second (no microseconds) | Lock unreadable; `/grab` and `/dump` crashed for 24h |
+| Ghost swap rewrote keys with `str.replace(user_id, ...)` | Corrupted the chat id if it contained the user id |
+| Power card coin bonus used `int(balance)` | Dropped the cents from the balance |
+| draw_4 retried forever when the price API returned 0 | Bot hung (blocking loop that never yields) |
+
+Game-rule questions (behaviour kept as is, pinned by tests):
+- Buying more of a coin you hold records the latest price, not the average, so
+  the profit/loss shown on the next sale is off.
+- Buys pay no fee; sells pay 0.22% into Free Parking.
 
 ## Phase 2: aiogram 3
 
