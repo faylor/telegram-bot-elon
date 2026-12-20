@@ -1,0 +1,17 @@
+# Synology: Container Manager > Project > Create > "Create docker-compose.yml",
+# paste this, fill in the three values, then Next > Done.
+services:
+  shopbot:
+    image: ghcr.io/faylor/shopbot:latest
+    container_name: shopbot
+    restart: unless-stopped
+    # Host networking: the bot reaches Home Assistant on the NAS at localhost:8123
+    # and only makes outgoing connections (to Telegram and HA).
+    network_mode: host
+    environment:
+      TELEGRAM_TOKEN: "paste the new bot's token from @BotFather"
+      HA_URL: "http://localhost:8123"
+      HA_TOKEN: "paste a Home Assistant long-lived access token"
+      # Send /id to the bot in your chat, put the number here, then restart the project.
+      ALLOWED_CHAT_IDS: ""
+      TODO_ENTITY: "todo.shopping_list"

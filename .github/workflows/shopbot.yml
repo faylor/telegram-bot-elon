@@ -1,0 +1,48 @@
+name: shopbot
+on:
+  push:
+    paths: [shopbot/**, .github/workflows/shopbot.yml]
+  pull_request:
+    paths: [shopbot/**, .github/workflows/shopbot.yml]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shopbot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Not --locked: on a new branch uv.lock is created by the uv-lock workflow
+      # just after this runs. The image build below does use --locked.
+      - run: uv sync
+      - run: uv run pytest -q
+      - name: Handlers import and build
+        run: uv run python -c "from shopbot.bot import make_router; make_router(object(), {1}); print('ok')"
+
+  image:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # amd64 for most Synology "+" models, arm64 for the ARM ones.
+      - uses: docker/build-push-action@v6
+        with:
+          context: shopbot
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/shopbot:latest
+            ghcr.io/${{ github.repository_owner }}/shopbot:${{ github.sha }}
