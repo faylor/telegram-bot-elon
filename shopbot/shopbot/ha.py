@@ -31,6 +31,11 @@ class HomeAssistantTodo:
         data = await self._call("get_items", {"status": "needs_action"}, response=True)
         return data["service_response"][self.entity_id]["items"]
 
+    async def all_items(self):
+        """Every item including completed ones (seeds the purchase history)."""
+        data = await self._call("get_items", {"status": ["needs_action", "completed"]}, response=True)
+        return data["service_response"][self.entity_id]["items"]
+
     async def add(self, summary):
         await self._call("add_item", {"item": summary})
 
