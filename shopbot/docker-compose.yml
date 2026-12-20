@@ -5,15 +5,15 @@ services:
     image: ghcr.io/faylor/shopbot:latest
     container_name: shopbot
     restart: unless-stopped
-    # Host networking: the bot reaches Home Assistant on the NAS at localhost:8123
-    # and only makes outgoing connections (to Telegram and HA).
-    network_mode: host
+    # Home Assistant runs as HA OS in its own VM on the Synology, with its own
+    # address on the home network (port 80, not 8123). The bot only makes outgoing
+    # connections (to Telegram and HA), so the default network is all it needs.
     # Purchase history for /fav and suggestions, kept in the project folder.
     volumes:
       - ./data:/data
     environment:
       TELEGRAM_TOKEN: "paste the new bot's token from @BotFather"
-      HA_URL: "http://localhost:8123"
+      HA_URL: "http://192.168.50.192"
       HA_TOKEN: "paste a Home Assistant long-lived access token"
       # Send /id to the bot in your chat, put the number here, then restart the project.
       ALLOWED_CHAT_IDS: ""

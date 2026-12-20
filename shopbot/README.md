@@ -4,8 +4,9 @@ A Telegram shopping list that lives in Home Assistant's **Shopping List**
 (`todo.shopping_list`). Add things from Telegram, the HA app, a dashboard or by
 voice; they all see the same list. Separate from the Elon game bot.
 
-It runs as a container next to Home Assistant and polls Telegram, so Home
-Assistant never has to be reachable from the internet.
+It runs as a container on the Synology (Container Manager), separate from Home
+Assistant, and polls Telegram, so Home Assistant never has to be reachable from
+the internet.
 
 ## Commands
 
@@ -24,7 +25,11 @@ Assistant never has to be reachable from the internet.
 Ticked-off items are marked **completed** in Home Assistant, not deleted, so
 nothing is lost by a wrong tap. Clear them in HA with "Remove completed items".
 
-## Setup on a Synology (Home Assistant in Container Manager)
+## Setup on the Synology (Home Assistant OS in a VM, bot in Container Manager)
+
+Home Assistant runs as **HA OS in a Virtual Machine Manager VM** at
+`http://192.168.50.192` (port 80). The bot is a separate container in Container
+Manager that talks to HA over the home network.
 
 1. **Shopping List in HA.** Settings > Devices & services. If "Shopping List"
    isn't there, Add integration > Shopping List.
@@ -46,7 +51,8 @@ nothing is lost by a wrong tap. Clear them in HA with "Remove completed items".
 6. **Import the old list.** Send `/import` with the backup pasted underneath,
    then `/pickup`.
 
-If HA isn't on host networking, set `HA_URL` to `http://<NAS IP>:8123`.
+`HA_URL` is HA's own address, `http://192.168.50.192` (the VM's IP, port 80),
+not the NAS's IP and not port 8123. Check it opens in a browser on your home Wi-Fi.
 
 ## Favourites and suggestions
 
