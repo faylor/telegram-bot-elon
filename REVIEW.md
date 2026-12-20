@@ -95,6 +95,13 @@ Game-rule changes:
 Still open:
 - Buys pay no fee; sells pay 0.22% into Free Parking. Intended?
 
+**Dependencies managed with uv.** `pyproject.toml` + `uv.lock` replace
+`requirements.txt` (Heroku refuses builds that have both). Heroku runs
+`uv sync --locked --no-default-groups`, so every package version is pinned by the
+lockfile and dev tools (pytest) stay off the dyno. To change a dependency, edit
+`pyproject.toml` on a branch: the `uv lock` workflow regenerates and commits
+`uv.lock`. Locally: `uv sync`, then `uv run pytest`.
+
 ## Phase 2: aiogram 3
 
 aiogram 3 is a different API (Routers, `F` magic filters, `CommandObject` instead of
