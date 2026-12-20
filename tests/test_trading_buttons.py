@@ -33,6 +33,21 @@ class Callbacks(unittest.TestCase):
         self.assertEqual(t._amount_label("25p"), "25% cash")
         self.assertEqual(t._amount_label("250"), "$250")
 
+    def test_money_problem(self):
+        from tests.fakeredis import FakeRedis
+        t.r, t.gamecore  # module globals used below
+        old = t.r
+        try:
+            t.r = FakeRedis()
+            t.gamecore.get_user_bag_score(t.r, "-1", "9")            # $1000 starting cash
+            self.assertIsNone(t._money_problem("250", 250, "-1", "9"))
+            self.assertIn("only have $1000", t._money_problem("5000", 5000, "-1", "9"))
+            t.gamecore.user_spent_usd(t.r, "-1", "9", 1000, "btc")   # all in coins now
+            self.assertIn("$0 cash", t._money_problem("25p", 0, "-1", "9"))
+            self.assertIn("$0 cash", t._money_problem("25%", 0, "-1", "9"))
+        finally:
+            t.r = old
+
     def test_keyboards_build(self):
         kb = t._keyboard("put", "btc", OWNER, 5, 3, "0")
         self.assertEqual(len(kb.inline_keyboard), 5)
