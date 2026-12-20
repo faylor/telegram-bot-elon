@@ -18,9 +18,14 @@ import requests
 
 from .settings import OPENAI
 
-ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY")
-CUSTOM_KEY = os.environ.get("MOONBOT_API_KEY")
-CUSTOM_BASE = (os.environ.get("MOONBOT_BASE_URL") or "").rstrip("/")
+def _env(name):
+    """Config var with stray whitespace and quotes removed (easy to paste in on Heroku)."""
+    return (os.environ.get(name) or "").strip().strip('"').strip("'").strip()
+
+
+ANTHROPIC_KEY = _env("ANTHROPIC_API_KEY")
+CUSTOM_KEY = _env("MOONBOT_API_KEY")
+CUSTOM_BASE = _env("MOONBOT_BASE_URL").rstrip("/")
 
 if CUSTOM_KEY and CUSTOM_BASE:
     PROVIDER, _URL, _KEY, _DEFAULT = "custom", CUSTOM_BASE + "/chat/completions", CUSTOM_KEY, ""
@@ -31,7 +36,19 @@ elif OPENAI:
 else:
     PROVIDER, _URL, _KEY, _DEFAULT = None, None, None, ""
 
-MODEL = os.environ.get("MOONBOT_MODEL", _DEFAULT)
+MODEL = _env("MOONBOT_MODEL") or _DEFAULT
+
+
+def _check(resp):
+    """raise_for_status, but include the provider's error message (e.g. unknown model)."""
+    if resp.status_code >= 400:
+        try:
+            body = resp.json()
+            err = body.get("error", body)
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+        except ValueError:
+            msg = resp.text[:200]
+        raise RuntimeError(f"{resp.status_code} from {PROVIDER} (model {MODEL!r}): {msg}")
 
 
 def describe():
@@ -55,7 +72,7 @@ def chat(system, user, max_tokens=300, temperature=0.7, timeout=30):
             json={"model": MODEL, "max_tokens": max_tokens, "temperature": temperature,
                   "system": system, "messages": [{"role": "user", "content": user}]},
             timeout=timeout)
-        resp.raise_for_status()
+        _check(resp)
         return "".join(b.get("text", "") for b in resp.json().get("content", []))
     resp = requests.post(
         _URL,
@@ -64,5 +81,5 @@ def chat(system, user, max_tokens=300, temperature=0.7, timeout=30):
               "messages": [{"role": "system", "content": system},
                            {"role": "user", "content": user}]},
         timeout=timeout)
-    resp.raise_for_status()
+    _check(resp)
     return resp.json()["choices"][0]["message"]["content"]
