@@ -1,0 +1,27 @@
+name: uv lock
+# Regenerates uv.lock whenever pyproject.toml changes on a branch, and commits it
+# back, so the lockfile can be updated without running uv locally.
+# Heroku builds with `uv sync --locked`, which fails if uv.lock is out of date.
+on:
+  push:
+    branches-ignore: [main]
+    paths: [pyproject.toml, .python-version]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv lock
+      - name: Commit uv.lock if it changed
+        run: |
+          if [ -n "$(git status --porcelain uv.lock)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add uv.lock
+            git commit -m "Update uv.lock"
+            git push
+          fi
