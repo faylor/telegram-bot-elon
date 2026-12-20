@@ -5,6 +5,7 @@
   HA_TOKEN           Home Assistant long-lived access token
   ALLOWED_CHAT_IDS   comma-separated chat ids that may use the list (send /id to find one)
   TODO_ENTITY        optional, default todo.shopping_list
+  HISTORY_FILE       optional, default /data/history.json (mount /data as a volume)
 
 Uses long polling, so nothing on the home network has to be reachable from the internet.
 """
@@ -16,6 +17,7 @@ import sys
 from aiogram import Bot, Dispatcher
 
 from .bot import make_router
+from .history import History
 from .ha import HAError, HomeAssistantTodo
 
 
@@ -36,14 +38,17 @@ async def main():
         logging.warning("ALLOWED_CHAT_IDS is empty: only /id will answer. Send /id in your chat, "
                         "put the number in ALLOWED_CHAT_IDS and restart.")
     ha = HomeAssistantTodo(ha_url, ha_token, entity)
+    history = History(os.environ.get("HISTORY_FILE", "/data/history.json").strip())
     try:
         await ha.check()
         logging.info("Connected to Home Assistant, using %s", entity)
+        if history.seed([i["summary"] for i in await ha.all_items()]):
+            logging.info("Seeded favourites from Home Assistant (%d items)", len(history.data["items"]))
     except HAError as e:
         logging.error("%s (the bot will keep trying on each command)", e)
     bot = Bot(token)
     dp = Dispatcher()
-    dp.include_router(make_router(ha, allowed))
+    dp.include_router(make_router(ha, allowed, history))
     try:
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot)

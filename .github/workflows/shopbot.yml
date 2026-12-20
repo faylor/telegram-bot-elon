@@ -19,7 +19,7 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q
       - name: Handlers import and build
-        run: uv run python -c "from shopbot.bot import make_router; make_router(object(), {1}); print('ok')"
+        run: uv run python -c "from shopbot.bot import make_router; from shopbot.history import History; make_router(object(), {1}, History(None)); print('ok')"
 
   image:
     needs: test

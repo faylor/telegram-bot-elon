@@ -6,7 +6,8 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from aiogram.types import (InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
+                           KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove)
 
 from . import core
 from .ha import HAError
@@ -20,6 +21,8 @@ HELP = (
     "/shop  tap items off while you're in the shop\n"
     "/clearlist  tick off everything\n"
     "/import  paste a list, one item per line\n"
+    "/fav  your usual items to tap onto the list (⏰ = due again)\n"
+    "Type @shop_pig_bot then a few letters anywhere for suggestions\n"
     "/id  show this chat's id"
 )
 # Telegram only treats /letters as commands, so /+ and /- are matched as text.
@@ -27,22 +30,62 @@ ADD = r"(?s)^/(?:\+|import\b)(?:@\S+)?\s*(.*)$"
 REMOVE = r"(?s)^/-(?:@\S+)?\s*(.*)$"
 
 
+DUE = "⏰ "
+
+
 class Shop(StatesGroup):
     ticking = State()
 
 
+class Fav(StatesGroup):
+    picking = State()
+
+
 def _keyboard(items):
-    rows = [[KeyboardButton(text=i["summary"])] for i in items]
+    return _name_keyboard([i["summary"] for i in items])
+
+
+def _name_keyboard(names):
+    rows = [[KeyboardButton(text=n)] for n in names]
     rows.append([KeyboardButton(text=DONE)])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, selective=True)
 
 
-def make_router(ha, allowed_chat_ids):
+def make_router(ha, allowed_chat_ids, history):
     """`allowed_chat_ids`: set of ints. Anyone can find the bot on Telegram, so only
     these chats can see or change the list. /id works everywhere, for setting this up."""
     public = Router(name="public")
     router = Router(name="shopping")
     router.message.filter(F.chat.id.in_(allowed_chat_ids))
+
+    @router.message.middleware()
+    async def remember_user(handler, message, data):
+        # Inline suggestions are only shown to people who use the list in an allowed chat.
+        if message.from_user:
+            history.saw_user(message.from_user.id)
+        return await handler(message, data)
+
+    async def fav_names():
+        on_list = [i["summary"] for i in await ha.items()]
+        due = history.due(exclude=on_list)
+        usual = [n for n in history.favourites(limit=12, exclude=on_list + due)]
+        return [DUE + n for n in due[:6]] + usual
+
+    @public.inline_query()
+    async def suggest(query: InlineQuery):
+        if not history.knows_user(query.from_user.id):
+            return await query.answer([], cache_time=0, is_personal=True)
+        typed = " ".join(query.query.split())
+        names = history.search(typed, limit=10)
+        if typed and core.norm(typed) not in {core.norm(n) for n in names}:
+            names = [typed] + names[:9]
+        results = [InlineQueryResultArticle(
+            id=str(i), title=name,
+            description="new item" if core.norm(name) not in history.data["items"]
+            else f"bought {history.data['items'][core.norm(name)]['bought']}×",
+            input_message_content=InputTextMessageContent(message_text="/+ " + name))
+            for i, name in enumerate(names)]
+        await query.answer(results, cache_time=0, is_personal=True)
 
     @public.message(Command("id"))
     async def chat_id(message: Message):
@@ -63,6 +106,7 @@ def make_router(ha, allowed_chat_ids):
         if not core.parse_items(text):
             return await message.reply("Add what? e.g. /+ milk, eggs, bread")
         added, already = await core.add_items(ha, text)
+        history.added(added)
         parts = []
         if added:
             parts.append(f"Got it, added {len(added)}: " + ", ".join(added))
@@ -76,6 +120,7 @@ def make_router(ha, allowed_chat_ids):
         if not core.parse_items(text):
             return await message.reply("Tick off what? e.g. /- eggs  or  /- 2  (numbers from /pickup)")
         removed, missing = await core.remove_items(ha, text)
+        history.bought(removed)
         parts = []
         if removed:
             parts.append(f"{message.from_user.first_name}, done. Bought " + ", ".join(removed))
@@ -109,12 +154,39 @@ def make_router(ha, allowed_chat_ids):
     @router.message(StateFilter(Shop.ticking), F.text, ~F.text.startswith("/"))
     async def tap(message: Message, state: FSMContext):
         found, left = await core.tick(ha, message.text)
+        if found:
+            history.bought([message.text])
         if not found:
             return await message.reply(f"Not on the list: {message.text}")
         if not left:
             await state.clear()
             return await message.reply("Got everything 🎉", reply_markup=ReplyKeyboardRemove())
         await message.reply("✓ " + message.text.strip(), reply_markup=_keyboard(left))
+
+    @router.message(Command("fav", "usual", "suggest"))
+    async def fav(message: Message, state: FSMContext):
+        names = await fav_names()
+        if not names:
+            return await message.reply("No favourites yet. They build up as you add and tick things off.")
+        await state.set_state(Fav.picking)
+        await message.reply("Tap to add (⏰ = usually bought by now):", reply_markup=_name_keyboard(names))
+
+    @router.message(StateFilter(Fav.picking), F.text.in_({DONE, "cancel", "Cancel"}))
+    async def fav_done(message: Message, state: FSMContext):
+        await state.clear()
+        await message.reply("Ok. /pickup to see the list.", reply_markup=ReplyKeyboardRemove())
+
+    @router.message(StateFilter(Fav.picking), F.text, ~F.text.startswith("/"))
+    async def fav_pick(message: Message, state: FSMContext):
+        name = message.text.removeprefix(DUE).strip()
+        added, already = await core.add_items(ha, name)
+        history.added(added)
+        names = await fav_names()
+        text = ("➕ " + name) if added else (name + " is already on the list")
+        if not names:
+            await state.clear()
+            return await message.reply(text, reply_markup=ReplyKeyboardRemove())
+        await message.reply(text, reply_markup=_name_keyboard(names))
 
     @router.error()
     async def on_error(event):

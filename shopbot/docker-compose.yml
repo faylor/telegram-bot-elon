@@ -8,6 +8,9 @@ services:
     # Host networking: the bot reaches Home Assistant on the NAS at localhost:8123
     # and only makes outgoing connections (to Telegram and HA).
     network_mode: host
+    # Purchase history for /fav and suggestions, kept in the project folder.
+    volumes:
+      - ./data:/data
     environment:
       TELEGRAM_TOKEN: "paste the new bot's token from @BotFather"
       HA_URL: "http://localhost:8123"
