@@ -68,13 +68,18 @@ def _cash(chat_id, user_id):
     return float(cash or 0)
 
 
+NO_CASH = "⛔ You have $0 cash left, so you can't trade. /dump a coin to free some up."
+
+
+def _broke(chat_id, user_id):
+    return _cash(chat_id, user_id) <= 0.005
+
+
 def _money_problem(amount_text, spend, chat_id, user_id):
     """Friendly reason a stake can't be paid, or None if it's fine."""
     cash = _cash(chat_id, user_id)
-    if str(amount_text).endswith(("%", "p")) and cash <= 0:
-        pct = str(amount_text).rstrip("%p")
-        return (f"You've got $0 cash, so {pct}% of it is nothing. "
-                f"Sell something with /dump, or pick a $ amount you can cover.")
+    if cash <= 0.005:
+        return NO_CASH
     if spend is None or spend <= 0:
         return "Pick an amount above $0."
     if spend > cash + 1e-9:
@@ -158,6 +163,7 @@ def _coin_keyboard(kind, owner):
     kb = types.InlineKeyboardMarkup(row_width=3)
     kb.add(*[types.InlineKeyboardButton(c.upper(), callback_data=_cb(kind, c, owner, 5, 3, "0", "s"))
              for c in POPULAR])
+    kb.row(types.InlineKeyboardButton("✖ Close", callback_data=_cb(kind, "x", owner, 5, 3, "0", "x")))
     return kb
 
 
@@ -204,11 +210,15 @@ async def _option(message, kind):
     if g is None:
         return
     chat_id, user_id, args = g
+    if _broke(chat_id, user_id):
+        return await message.reply(NO_CASH)
     if not args:
         return await message.reply(f"{'📉' if kind == 'put' else '📈'} {kind.upper()} on which coin? "
                                    f"(or type /{kind} xrp -5% 3d 250)",
                                    reply_markup=_coin_keyboard(kind, user_id))
     coin = args[0].lower()
+    if _broke(chat_id, user_id):
+        return await message.reply(NO_CASH)
     try:
         spot, vol = await _market(coin)
         a = d.parse_option_args(args[1:], spot, kind)
@@ -240,10 +250,12 @@ async def option_buttons(call: types.CallbackQuery):
         return await call.answer(f"These are someone else's buttons. Type /{kind} for your own.",
                                  show_alert=True)
     if act == "x":
-        await call.answer("Closed")
-        return await call.message.delete()
+        return await _close(call)
     chat_id = str(call.message.chat.id)
     pct, days = float(pct), int(days)
+    if _broke(chat_id, owner):
+        await call.answer()
+        return await _edit(call, NO_CASH, _close_only(_cb(kind, coin, owner, pct, days, amt, "x")))
     try:
         spot, vol = await _market(coin)
     except ValueError as e:
@@ -297,9 +309,11 @@ async def short(message: types.Message):
     if g is None:
         return
     chat_id, user_id, args = g
+    if _broke(chat_id, user_id):
+        return await message.reply(NO_CASH)
     if not args:
         return await message.reply("📉 SHORT which coin? (or type /short sol 250)",
-                                   reply_markup=_coin_buttons(lambda c: _scb(c, user_id, "0", "s")))
+                                   reply_markup=_coin_buttons(lambda c: _scb(c, user_id, "0", "s"), close_cb=_scb("x", user_id, "0", "x")))
     if len(args) < 2:
         try:
             text, kb = await _short_screen(args[0].lower(), user_id, "0", chat_id)
@@ -350,6 +364,8 @@ async def _order(message, kind):
              "limitsell": "/limitsell COIN PRICE [PERCENT]  e.g. /limitsell btc 80000 50%",
              "stop": "/stop COIN PRICE [PERCENT]  e.g. /stop eth 2500"}[kind]
     need = 3 if kind == "limitbuy" else 2
+    if kind == "limitbuy" and _broke(chat_id, user_id):
+        return await message.reply(NO_CASH)
     if len(args) < need:
         if not args:
             text, kb = await _order_coin_picker(kind, chat_id, user_id)
@@ -447,7 +463,8 @@ async def _positions_view(chat_id, user_id):
                                                   callback_data=f"q|{user_id}|o|{o['id']}"))
     if buttons:
         kb.add(*buttons)
-    kb.row(types.InlineKeyboardButton("🔄 Refresh", callback_data=f"q|{user_id}|r|0"))
+    kb.row(types.InlineKeyboardButton("🔄 Refresh", callback_data=f"q|{user_id}|r|0"),
+           types.InlineKeyboardButton("✖ Close", callback_data=f"q|{user_id}|x|0"))
     return "\n".join(lines), kb
 
 
@@ -465,6 +482,8 @@ async def positions_buttons(call: types.CallbackQuery):
                                  show_alert=True)
     chat_id = str(call.message.chat.id)
     note = None
+    if act == "x":
+        return await _close(call)
     if act == "c":
         events = await _run(d.cover, r, chat_id, owner, _price, ref)
         note = "\n".join(_describe(e) for e in events) if events else "Already closed."
@@ -501,9 +520,17 @@ def _rcb(kind, coin, owner, pct, amt, act):
     return f"r|{ORDER_CODES[kind]}|{coin}|{owner}|{pct:g}|{amt}|{act}"
 
 
-def _coin_buttons(make_cb, coins=None):
+def _coin_buttons(make_cb, coins=None, close_cb=None):
     kb = types.InlineKeyboardMarkup(row_width=3)
     kb.add(*[types.InlineKeyboardButton(c.upper(), callback_data=make_cb(c)) for c in (coins or POPULAR)])
+    if close_cb:
+        kb.row(types.InlineKeyboardButton("✖ Close", callback_data=close_cb))
+    return kb
+
+
+def _close_only(cb):
+    kb = types.InlineKeyboardMarkup()
+    kb.add(types.InlineKeyboardButton("✖ Close", callback_data=cb))
     return kb
 
 
@@ -512,6 +539,8 @@ def _mark(on, text):
 
 
 async def _short_screen(coin, owner, amt, chat_id):
+    if _broke(chat_id, owner):
+        return NO_CASH, _close_only(_scb(coin, owner, amt, "x"))
     spot = await _run(_price, coin)
     if not spot:
         raise ValueError(f"No price for {coin.upper()} right now.")
@@ -541,11 +570,14 @@ async def _order_coin_picker(kind, chat_id, owner):
         prompt = ("🛑 STOP: sell automatically if which coin falls?" if kind == "stop"
                   else "🎯 LIMIT SELL: sell automatically when which coin rises?")
     default_amt = "0" if kind == "limitbuy" else "f100"
-    kb = _coin_buttons(lambda c: _rcb(kind, c, owner, ORDER_PCTS[kind][1], default_amt, "s"), coins)
+    kb = _coin_buttons(lambda c: _rcb(kind, c, owner, ORDER_PCTS[kind][1], default_amt, "s"), coins,
+                       close_cb=_rcb(kind, "x", owner, 0, default_amt, "x"))
     return prompt, kb
 
 
 async def _order_screen(kind, coin, owner, pct, amt, chat_id):
+    if kind == "limitbuy" and _broke(chat_id, owner):
+        return NO_CASH, _close_only(_rcb(kind, coin, owner, pct, amt, "x"))
     spot = await _run(_price, coin)
     if not spot:
         raise ValueError(f"No price for {coin.upper()} right now.")
@@ -580,6 +612,19 @@ async def _order_screen(kind, coin, owner, pct, amt, chat_id):
     return text, kb
 
 
+async def _close(call):
+    """✖ button: delete the message; if Telegram won't, strip it to 'Closed'."""
+    await call.answer("Closed")
+    try:
+        await call.message.delete()
+    except Exception as e:
+        logging.info("couldn't delete button message (%s), editing instead", e)
+        try:
+            await call.message.edit_text("Closed.", reply_markup=None)
+        except Exception:
+            await call.message.edit_reply_markup(reply_markup=None)
+
+
 async def _check_owner(call, owner, cmd):
     if str(call.from_user.id) != owner:
         await call.answer(f"These are someone else's buttons. Type /{cmd} for your own.", show_alert=True)
@@ -605,8 +650,7 @@ async def short_buttons(call: types.CallbackQuery):
     if not await _check_owner(call, owner, "short"):
         return
     if act == "x":
-        await call.answer("Closed")
-        return await call.message.delete()
+        return await _close(call)
     chat_id = str(call.message.chat.id)
     if act == "b":
         locked, expires = gamecore.is_account_locked(r, chat_id, owner)
@@ -644,8 +688,7 @@ async def order_buttons(call: types.CallbackQuery):
     if not await _check_owner(call, owner, kind):
         return
     if act == "x":
-        await call.answer("Closed")
-        return await call.message.delete()
+        return await _close(call)
     chat_id, pct = str(call.message.chat.id), float(pct)
     if act == "b":
         locked, expires = gamecore.is_account_locked(r, chat_id, owner)
@@ -691,6 +734,7 @@ async def trade_menu(message: types.Message):
     owner = str(message.from_user.id)
     kb = types.InlineKeyboardMarkup(row_width=3)
     kb.add(*[types.InlineKeyboardButton(t, callback_data=f"m|{owner}|{w}") for t, w in MENU])
+    kb.row(types.InlineKeyboardButton("✖ Close", callback_data=f"m|{owner}|x"))
     await message.reply("What do you fancy?", reply_markup=kb)
 
 
@@ -701,11 +745,15 @@ async def menu_buttons(call: types.CallbackQuery):
         return
     chat_id = str(call.message.chat.id)
     await call.answer()
+    if what in ("put", "call", "short", "limitbuy") and _broke(chat_id, owner):
+        return await _edit(call, NO_CASH, _close_only(f"m|{owner}|x"))
+    if what == "x":
+        return await _close(call)
     if what in ("put", "call"):
         return await _edit(call, f"{'📉' if what == 'put' else '📈'} {what.upper()} on which coin?",
                            _coin_keyboard(what, owner))
     if what == "short":
-        return await _edit(call, "📉 SHORT which coin?", _coin_buttons(lambda c: _scb(c, owner, "0", "s")))
+        return await _edit(call, "📉 SHORT which coin?", _coin_buttons(lambda c: _scb(c, owner, "0", "s"), close_cb=_scb("x", owner, "0", "x")))
     if what in ORDER_CODES:
         text, kb = await _order_coin_picker(what, chat_id, owner)
         return await _edit(call, text, kb)

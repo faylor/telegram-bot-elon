@@ -43,8 +43,9 @@ class Callbacks(unittest.TestCase):
             self.assertIsNone(t._money_problem("250", 250, "-1", "9"))
             self.assertIn("only have $1000", t._money_problem("5000", 5000, "-1", "9"))
             t.gamecore.user_spent_usd(t.r, "-1", "9", 1000, "btc")   # all in coins now
-            self.assertIn("$0 cash", t._money_problem("25p", 0, "-1", "9"))
-            self.assertIn("$0 cash", t._money_problem("25%", 0, "-1", "9"))
+            self.assertEqual(t._money_problem("25p", 0, "-1", "9"), t.NO_CASH)
+            self.assertEqual(t._money_problem("100", 100, "-1", "9"), t.NO_CASH)
+            self.assertTrue(t._broke("-1", "9"))
         finally:
             t.r = old
 
