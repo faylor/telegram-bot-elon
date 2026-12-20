@@ -63,6 +63,25 @@ def _amount(text, chat_id, user_id):
     return float(t)
 
 
+def _cash(chat_id, user_id):
+    _, cash, _ = gamecore.get_user_bag_score(r, chat_id, user_id)
+    return float(cash or 0)
+
+
+def _money_problem(amount_text, spend, chat_id, user_id):
+    """Friendly reason a stake can't be paid, or None if it's fine."""
+    cash = _cash(chat_id, user_id)
+    if str(amount_text).endswith(("%", "p")) and cash <= 0:
+        pct = str(amount_text).rstrip("%p")
+        return (f"You've got $0 cash, so {pct}% of it is nothing. "
+                f"Sell something with /dump, or pick a $ amount you can cover.")
+    if spend is None or spend <= 0:
+        return "Pick an amount above $0."
+    if spend > cash + 1e-9:
+        return f"That's {_usd(spend)} but you only have {_usd(cash)} cash."
+    return None
+
+
 def _fraction(text):
     if not text:
         return 1.0
@@ -142,7 +161,7 @@ def _coin_keyboard(kind, owner):
     return kb
 
 
-def _quote_text(kind, coin, spot, strike, days, vol, premium, spend=None):
+def _quote_text(kind, coin, spot, strike, days, vol, premium, spend=None, cash=None):
     word = "below" if kind == "put" else "above"
     icon = "📉" if kind == "put" else "📈"
     lines = [f"{icon} <b>{kind.upper()} {coin.upper()}</b> · strike {_usd(strike)} "
@@ -156,6 +175,8 @@ def _quote_text(kind, coin, spot, strike, days, vol, premium, spend=None):
     else:
         lines.append(f"Pays the difference per coin if {coin.upper()} is {word} {_usd(strike)} "
                      f"at expiry; otherwise you lose what you paid.")
+    if cash is not None:
+        lines.append(f"💵 Your cash: {_usd(cash)}")
     return "\n".join(lines)
 
 
@@ -194,12 +215,16 @@ async def _option(message, kind):
         premium, _ = d.quote(kind, spot, a["strike"], a["days"], vol)
         if a["amount"] is None:
             pct = a["pct"] if a["pct"] in STRIKES else round(a["pct"], 1)
-            return await message.reply(_quote_text(kind, coin, spot, a["strike"], a["days"], vol, premium),
+            return await message.reply(_quote_text(kind, coin, spot, a["strike"], a["days"], vol, premium,
+                                                   cash=_cash(chat_id, user_id)),
                                        parse_mode="HTML",
                                        reply_markup=_keyboard(kind, coin, user_id, pct, a["days"], "0"))
         spend = _amount(a["amount"], chat_id, user_id)
     except ValueError as e:
         return await message.reply(f"Didn't get that: {e}\ne.g. /{kind} {coin} -5% 3d 250, or /{kind} {coin} for buttons")
+    problem = _money_problem(a["amount"], spend, chat_id, user_id)
+    if problem:
+        return await message.reply(problem)
     _, text = _buy_option(chat_id, user_id, kind, coin, spot, a["strike"], a["days"], spend, vol)
     await message.reply(text)
 
@@ -233,6 +258,10 @@ async def option_buttons(call: types.CallbackQuery):
         if not r.set(f"optbuy_{chat_id}_{call.message.message_id}", "1", nx=True, ex=600):
             return await call.answer()
         spend = _amount(_amount_text(amt), chat_id, owner)
+        problem = _money_problem(amt, spend, chat_id, owner)
+        if problem:
+            r.delete(f"optbuy_{chat_id}_{call.message.message_id}")
+            return await call.answer(problem, show_alert=True)
         ok, text = _buy_option(chat_id, owner, kind, coin, spot, strike, days, spend, vol)
         if not ok:
             r.delete(f"optbuy_{chat_id}_{call.message.message_id}")
@@ -242,7 +271,8 @@ async def option_buttons(call: types.CallbackQuery):
     spend = _amount(_amount_text(amt), chat_id, owner) if amt != "0" else None
     await call.answer()
     try:
-        await call.message.edit_text(_quote_text(kind, coin, spot, strike, days, vol, premium, spend),
+        await call.message.edit_text(_quote_text(kind, coin, spot, strike, days, vol, premium, spend,
+                                                 cash=_cash(chat_id, owner)),
                                      parse_mode="HTML",
                                      reply_markup=_keyboard(kind, coin, owner, pct, days, amt))
     except Exception as e:  # "message is not modified" when the same button is tapped again
@@ -281,6 +311,9 @@ async def short(message: types.Message):
         amount = _amount(args[1], chat_id, user_id)
     except ValueError:
         return await message.reply("Amount like 200 or 25%")
+    problem = _money_problem(args[1], amount, chat_id, user_id)
+    if problem:
+        return await message.reply(problem)
     spot = await _run(_price, coin)
     if not spot:
         return await message.reply(f"No price for {coin.upper()} right now.")
@@ -331,8 +364,11 @@ async def _order(message, kind):
     try:
         trigger = float(args[1].replace(",", "").lstrip("$"))
         if kind == "limitbuy":
-            o = d.place_order(r, chat_id, user_id, kind, coin, trigger,
-                              amount=_amount(args[2], chat_id, user_id), now=time.time())
+            spend = _amount(args[2], chat_id, user_id)
+            problem = _money_problem(args[2], spend, chat_id, user_id)
+            if problem:
+                return await message.reply(problem)
+            o = d.place_order(r, chat_id, user_id, kind, coin, trigger, amount=spend, now=time.time())
         else:
             o = d.place_order(r, chat_id, user_id, kind, coin, trigger,
                               fraction=_fraction(args[2] if len(args) > 2 else None), now=time.time())
@@ -484,6 +520,7 @@ async def _short_screen(coin, owner, amt, chat_id):
             f"{d.LIQUIDATION:.0%}, to {_usd(spot * (1 + d.LIQUIDATION))}.")
     if amt != "0":
         text += f"\nStake: <b>{_amount_label(amt)}</b> = {_usd(_amount(_amount_text(amt), chat_id, owner))}"
+    text += f"\n💵 Your cash: {_usd(_cash(chat_id, owner))}"
     kb = types.InlineKeyboardMarkup(row_width=3)
     for row in (AMOUNTS[:3], AMOUNTS[3:]):
         kb.row(*[types.InlineKeyboardButton(_mark(amt == a, _amount_label(a)), callback_data=_scb(coin, owner, a, "s"))
@@ -523,6 +560,8 @@ async def _order_screen(kind, coin, owner, pct, amt, chat_id):
         what = f"Sell {frac} of your {coin.upper()} when it {verb} {_usd(trigger)}"
         icon = "🛑 <b>STOP" if kind == "stop" else "🎯 <b>LIMIT SELL"
     text = f"{icon} {coin.upper()}</b> · now {_usd(spot)}\n{what} ({pct:+g}%). Checked every 5 min."
+    if kind == "limitbuy":
+        text += f"\n💵 Your cash: {_usd(_cash(chat_id, owner))}"
     kb = types.InlineKeyboardMarkup(row_width=4)
     kb.row(*[types.InlineKeyboardButton(_mark(float(pct) == p, f"{p:+d}%"),
                                         callback_data=_rcb(kind, coin, owner, p, amt, "s"))
@@ -577,6 +616,10 @@ async def short_buttons(call: types.CallbackQuery):
             return await call.answer()
         spot = await _run(_price, coin)
         amount = _amount(_amount_text(amt), chat_id, owner)
+        problem = _money_problem(amt, amount, chat_id, owner)
+        if problem:
+            r.delete(f"btnbuy_{chat_id}_{call.message.message_id}")
+            return await call.answer(problem, show_alert=True)
         sh = d.open_short(r, chat_id, owner, coin, spot, amount, now=time.time()) if spot else {"error": "price"}
         if "error" in sh:
             r.delete(f"btnbuy_{chat_id}_{call.message.message_id}")
@@ -613,8 +656,12 @@ async def order_buttons(call: types.CallbackQuery):
         spot = await _run(_price, coin)
         trigger = spot * (1 + pct / 100) if spot else 0
         if kind == "limitbuy":
-            o = d.place_order(r, chat_id, owner, kind, coin, trigger,
-                              amount=_amount(_amount_text(amt), chat_id, owner), now=time.time())
+            spend = _amount(_amount_text(amt), chat_id, owner)
+            problem = _money_problem(amt, spend, chat_id, owner)
+            if problem:
+                r.delete(f"btnbuy_{chat_id}_{call.message.message_id}")
+                return await call.answer(problem, show_alert=True)
+            o = d.place_order(r, chat_id, owner, kind, coin, trigger, amount=spend, now=time.time())
         else:
             o = d.place_order(r, chat_id, owner, kind, coin, trigger, fraction=int(amt[1:]) / 100,
                               now=time.time())
