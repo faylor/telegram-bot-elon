@@ -71,7 +71,7 @@ async def prices_alts(message: types.Message):
     else:
         await bot.send_message(chat_id=chat_id, text="\n".join(out) + "</pre>", parse_mode="HTML")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['watch ([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['^/watch ([a-zA-Z]*)']))
 async def add_to_prices_alts(message: types.Message, regexp_command):
     try:
         new_coin = regexp_command.group(1)
@@ -99,7 +99,7 @@ async def add_to_prices_alts(message: types.Message, regexp_command):
         logging.warn(str(e))
         await message.reply(f'{message.from_user.first_name} Fail. You Idiot. ')
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['remove ([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['^/remove ([a-zA-Z]*)']))
 async def remove_from_prices_alts(message: types.Message, regexp_command):
     try:
         new_coin = regexp_command.group(1)

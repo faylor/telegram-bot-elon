@@ -32,6 +32,7 @@ data_watcher = Bntream()
 
 from .trading import trading_loop  # first: see bot/trading.py
 from . import quicktrade  # noqa: F401  bare /grab and /dump buttons, before the old handlers
+from . import usage  # noqa: F401  replies for bare /news, /watch, /ai ...
 from .shoppinglist import *
 from .watchalts import *
 from .watchlist import *
@@ -100,9 +101,6 @@ HODL WALLET (Basic - Warning Per User!):
     Start Season: /newseason
     Show Standings: /league      
     ** Score is simply adding up change % on each sell action. 
-
-SUMMARY:
-  Prices, Alts and Virtual Wallet: /summary
 
 GUESS THE PRICE GAME:
   Start a new round: /startbets  
@@ -204,7 +202,7 @@ async def sendFoxImage(message: types.Message):
     url = get_a_fox()
     await bot.send_photo(chat_id=message.chat.id, photo=url)
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'pix ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/pix ([\s0-9.,a-zA-Z]*)']))
 async def get_pix(message: types.Message, regexp_command):
     name = regexp_command.group(1)
     url = search_pix(name)
@@ -213,19 +211,20 @@ async def get_pix(message: types.Message, regexp_command):
     else:
         await bot.send_photo(chat_id=message.chat.id, photo=url)
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['red([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/red(?![a-zA-Z])([a-zA-Z\s]*)']))
 async def send_red(message: types.Message, regexp_command):
-    await bot.send_sticker(chat_id=message.chat.id, sticker="https://tenor.com/view/spacex-fail-landing-explosion-explode-gif-19509668")
+    # Was send_sticker with a Tenor web page link, which Telegram rejects.
+    await bot.send_message(chat_id=message.chat.id, text="🔴💥 Rapid unscheduled disassembly. 💥🔴")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'jelly([\sa-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/jelly([\sa-zA-Z]*)']))
 async def send_jelly(message: types.Message, regexp_command):
     name = regexp_command.group(1)
     await bot.send_message(chat_id=message.chat.id, text=f'Hello {name}, you have Jelly Hands. Love Elon. Kisses.')
-    await bot.send_sticker(chat_id=message.chat.id, sticker="https://tenor.com/view/laughing-spacex-elon-musk-elon-musk-gif-13597458")
+    await bot.send_message(chat_id=message.chat.id, text="🤣🪼")
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['green([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'^/green(?![a-zA-Z])([a-zA-Z\s]*)']))
 async def send_green(message: types.Message, regexp_command):
-    await bot.send_sticker(chat_id=message.chat.id, sticker="https://tenor.com/view/spacex-bitcoin-rd_btc-elon-musk-elon-gif-20158067")
+    await bot.send_message(chat_id=message.chat.id, text="🟢🚀 To the moon! 🚀🟢")
 
 @dp.message_handler(commands=['remind'])
 async def send_reminder(message: types.Message):
@@ -259,7 +258,7 @@ async def send_rapids(message: types.Message):
     except Exception as e:
         logging.warn("Could not load rapids:" + str(e))
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['news ([a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['^/news ([a-zA-Z]*)']))
 async def find_news(message: types.Message, regexp_command):
     try:
         symbol = regexp_command.group(1)

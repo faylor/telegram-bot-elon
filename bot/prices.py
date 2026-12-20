@@ -289,7 +289,8 @@ def get_bn_price(label, convert="USDT"):
         label = label.upper().strip()
         if label.upper() != convert.upper():
             url = f"https://api.binance.com/api/v3/ticker/price?symbol={label}{convert}"
-            resp = http.get(url, timeout=(1, 1))
+            # (connect, read) seconds; 1s made prices randomly come back as 0
+            resp = http.get(url, timeout=(3, 6))
             if resp.status_code == 200:
                 js = resp.json()
                 price_usd = float(js["price"])
@@ -366,9 +367,15 @@ def get_price(label):
 
 def coin_price_realtime(label, convert=None):
     try:
+        if not os.environ.get("COIN_API"):
+            return None  # no CoinMarketCap key: callers fall back to Binance prices
         http.headers.clear()
-        # http.headers.update({"X-CMC_PRO_API_KEY": os.environ["COIN_API"]})
+        http.headers.update({"X-CMC_PRO_API_KEY": os.environ["COIN_API"]})
         url = 'https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest'
+        if isinstance(label, (list, tuple)):
+            label = ",".join(label)
+        if not label:
+            return None
         if convert is None:
             parameters = {
                 'symbol': label
