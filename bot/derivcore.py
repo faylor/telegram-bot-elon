@@ -117,6 +117,46 @@ def parse_days(text):
     return days
 
 
+def parse_option_args(tokens, spot, kind):
+    """Option arguments in any order:
+      -3% / +10%      strike as % from the price (sign optional; puts go below, calls above)
+      3d / 7days      expiry
+      $250 / 250      amount; 25%c or 'cash%' style isn't needed: 'x%' with no sign after a
+                      strike is already set means % of cash
+      65000           a bare number close to the price (a third to triple it) is a strike price
+    Returns {"strike", "pct", "days", "amount"} with amount as text for the caller to
+    turn into dollars (it may be '25%' of cash), or None if not given."""
+    strike = pct = days = amount = None
+    for raw in tokens:
+        t = raw.strip().lower().replace(",", "")
+        if not t:
+            continue
+        if t.endswith(("d", "day", "days")) and t.rstrip("days").replace(".", "").isdigit():
+            days = parse_days(t.rstrip("days") or "3")
+        elif t.endswith("%") and (strike is None or t[0] in "+-"):
+            pct = abs(float(t[:-1].lstrip("+-")))
+            strike = parse_strike(f"{pct}%", spot, kind)
+        elif t.endswith("%"):
+            amount = t                                   # % of cash once the strike is set
+        elif t.startswith("$"):
+            amount = t[1:]
+        else:
+            value = float(t)
+            if strike is None and spot / 3 <= value <= spot * 3:
+                strike = value
+                pct = round(abs(value / spot - 1) * 100, 1)
+            elif amount is None:
+                amount = t
+            else:
+                raise ValueError(f"not sure what {raw} is")
+    if strike is None:
+        pct = 5.0
+        strike = parse_strike(None, spot, kind)
+    if days is None:
+        days = 3
+    return {"strike": strike, "pct": pct, "days": days, "amount": amount}
+
+
 def quote(kind, spot, strike, days, vol):
     """Premium per coin the player pays, and the fair part of it."""
     fair = bs_price(kind, spot, strike, days, vol)

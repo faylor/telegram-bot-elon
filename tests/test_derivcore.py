@@ -191,3 +191,40 @@ class Value(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseOptionArgs(unittest.TestCase):
+    def p(self, text, spot=2.0, kind="put"):
+        return d.parse_option_args(text.split(), spot, kind)
+
+    def test_mikes_command(self):
+        a = self.p("-3% 1000")
+        self.assertAlmostEqual(a["strike"], 1.94)
+        self.assertEqual((a["days"], a["amount"]), (3, "1000"))
+
+    def test_any_order_and_dollar(self):
+        a = self.p("$250 7d -10%")
+        self.assertEqual((a["pct"], a["days"], a["amount"]), (10.0, 7, "250"))
+        self.assertEqual(self.p("1000 -3%")["amount"], "1000")
+
+    def test_bare_price_is_strike_when_near(self):
+        a = self.p("1.8 200")
+        self.assertEqual((a["strike"], a["amount"]), (1.8, "200"))
+        self.assertEqual(self.p("200", spot=95000)["amount"], "200")
+        self.assertEqual(self.p("90000 200", spot=95000)["strike"], 90000)
+
+    def test_percent_of_cash_after_strike(self):
+        a = self.p("-5% 25%")
+        self.assertEqual((a["pct"], a["amount"]), (5.0, "25%"))
+
+    def test_call_and_defaults(self):
+        a = self.p("", kind="call")
+        self.assertAlmostEqual(a["strike"], 2.1)
+        self.assertEqual((a["days"], a["amount"]), (3, None))
+        self.assertAlmostEqual(self.p("+10%", kind="call")["strike"], 2.2)
+
+    def test_bad(self):
+        with self.assertRaises(ValueError):
+            self.p("30d")
+        with self.assertRaises(ValueError):
+            self.p("100 200 300")
