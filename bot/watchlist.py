@@ -15,7 +15,8 @@ from bot.settings import (TELEGRAM_BOT, HEROKU_APP_NAME,
 from .bot import dp, r, bot
 from .prices import get_price, coin_price, get_simple_price_gecko, round_sense, round_sense_str, get_change_label, coin_price_realtime, get_bn_price
 from .user import get_user_price_config
-from .chart import fibs_chart_extended
+from .chart import send_chart
+from . import chartcore
 
 async def send_price_of(message: types.Message, regexp_command):
     try:
@@ -56,7 +57,8 @@ async def send_price_of(message: types.Message, regexp_command):
                 saved_btc = 0
             changes = round(100 * (p - saved) / saved, 2)
             await bot.send_message(chat_id=message.chat.id, text=f"You marked at ${saved} and {saved_btc}BTC, changed by {changes}%", parse_mode="HTML")
-        await fibs_chart_extended(message, regexp_command)
+        # Price lookups end with the 24h price card (was a full Fibonacci chart).
+        await send_chart(message, chartcore.spark_png, regexp_command.group(1).split()[:1] or [symbol])
     except Exception as e:
         logging.warn("Could convert saved point:" + str(e))
 
