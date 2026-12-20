@@ -70,7 +70,7 @@ MoonBot's trading logic was unit-tested with stubs.
   Plain functions that take the Redis client, no Telegram. `virtualwallet.py`,
   `robot.py` (and `bets.py` through the old wrappers) now call it. Redis keys and
   JSON shapes are unchanged.
-- `tests/`: 30 tests against an in-memory Redis stand-in. Run `python -m pytest`
+- `tests/`: 32 tests against an in-memory Redis stand-in. Run `python -m pytest`
   (or `python -m unittest`); GitHub Actions runs them on every push.
 
 Bugs fixed along the way:
