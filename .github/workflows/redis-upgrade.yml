@@ -1,0 +1,31 @@
+name: Upgrade Redis to Valkey 9
+# One-off: Valkey 7 reached end of life on Heroku on 19 Dec 2026.
+# Runs on push to this branch only. Needs a HEROKU_API_KEY repository secret;
+# without it the job stops before doing anything. Re-run it once the secret exists.
+on:
+  push:
+    branches: [ops/redis-upgrade]
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    env:
+      HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+      APP: telegram-bot-elon
+      ADDON: redis-fitted-69088
+    steps:
+      - name: Check the secret is set
+        run: |
+          if [ -z "$HEROKU_API_KEY" ]; then
+            echo "::error::Add the HEROKU_API_KEY repository secret, then re-run this job."
+            exit 1
+          fi
+      - name: Install Heroku CLI
+        run: curl -fsSL https://cli-assets.heroku.com/install.sh | sh
+      - name: Before
+        run: heroku redis:info "$ADDON" -a "$APP"
+      - name: Upgrade
+        run: heroku redis:upgrade "$ADDON" --version 9 -a "$APP" --confirm "$APP"
+      - name: After (mini plans upgrade immediately)
+        run: |
+          sleep 30
+          heroku redis:info "$ADDON" -a "$APP"
