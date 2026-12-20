@@ -17,8 +17,15 @@ class Bntream():
 
     def __init__(self) -> None:
         self.chat_ids = []
-        self.client = Client(BN_API_KEY, BN_API_SECRET)
-        self.bm = BinanceSocketManager(self.client)
+        # Client() pings Binance. If Binance is down or blocks the region, run
+        # without the stream rather than crash the whole bot at startup.
+        try:
+            self.client = Client(BN_API_KEY, BN_API_SECRET)
+            self.bm = BinanceSocketManager(self.client)
+        except Exception as e:
+            logging.warning("Binance unavailable, price stream disabled: %s", e)
+            self.client = None
+            self.bm = None
         self.volumes = []
         self.stored = 0
         self.last_average = 0
