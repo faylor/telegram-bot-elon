@@ -79,10 +79,11 @@ BAGS WALLET (Advanced - Per Chat):
     Give Everone 1000: /gimme
     View Ladder: /ladder
     Robot player: /robot (status)  /robotgo (make it trade now)  /recap (daily ladder now)
+    Lazy mode: /trade  (buttons for everything below)
     Bets that it falls/rises: /put or /call for buttons, or type /put xrp -3% 3d 1000 (any order)
-    Short: /short sol 25%   close: /cover sol
-    Orders: /limitbuy btc 60000 200   /limitsell btc 80000 50%   /stop eth 2500
-    See them: /positions    cancel an order: /cancelorder 7
+    Short: /short (buttons) or /short sol 25%   close: /cover sol
+    Orders: /limitbuy /limitsell /stop (buttons) or /stop eth 2500
+    See them: /positions (with Cover / Cancel buttons)
     ** Score based on USD. 
 
 HODL WALLET (Basic - Warning Per User!):

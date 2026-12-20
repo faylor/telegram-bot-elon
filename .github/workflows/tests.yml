@@ -29,4 +29,4 @@ jobs:
           REDIS_URL: redis://localhost:6379
         run: uv run --no-sync python -c "import bot.bot; print('bot imports OK')"
       - name: Chart tests (need the bot's dependencies)
-        run: uv run --no-sync --with pytest pytest -q tests/test_chartcore.py
+        run: uv run --no-sync --with pytest pytest -q tests/test_chartcore.py tests/test_trading_buttons.py
