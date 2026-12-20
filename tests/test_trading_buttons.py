@@ -4,7 +4,7 @@ import unittest
 
 try:
     from bot import trading as t
-except Exception:  # pragma: no cover - no aiogram / settings in the bare test job
+except (Exception, SystemExit):  # no aiogram / bot settings in the bare test job
     t = None
 
 OWNER = "1234567890123"   # longer than real Telegram ids today
