@@ -86,10 +86,14 @@ Bugs fixed along the way:
 | Power card coin bonus used `int(balance)` | Dropped the cents from the balance |
 | draw_4 retried forever when the price API returned 0 | Bot hung (blocking loop that never yields) |
 
-Game-rule questions (behaviour kept as is, pinned by tests):
-- Buying more of a coin you hold records the latest price, not the average, so
-  the profit/loss shown on the next sale is off.
-- Buys pay no fee; sells pay 0.22% into Free Parking.
+Game-rule changes:
+- `/grab` on a coin you already hold (and draw_4 landing on one) now stores the
+  average price paid, not the latest price, so the profit/loss shown on the next
+  sale is right. Balances are unaffected. Existing holdings keep their stored price
+  until topped up.
+
+Still open:
+- Buys pay no fee; sells pay 0.22% into Free Parking. Intended?
 
 ## Phase 2: aiogram 3
 

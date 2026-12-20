@@ -144,7 +144,7 @@ def count_open_positions(r, chat_id, user_id):
 
 def buy(r, chat_id, user_id, coin, spend, price, free_trades=False):
     """Spend `spend` on `coin` at `price`. Adds to an existing holding; the stored
-    buy price becomes the latest price (not an average).
+    buy price becomes the average paid per coin across both buys.
 
     Returns {"remaining_balance", "trades", "coins"} (coins = total now held),
     or None if the balance is too low.
@@ -154,10 +154,15 @@ def buy(r, chat_id, user_id, coin, spend, price, free_trades=False):
         return None
     remaining_balance, trades = result
     coins = spend / price
+    buy_price = price
     current = get_position(r, chat_id, coin, user_id)
     if current is not None:
-        coins = coins + float(current["coins"])
-    r.set(position_key(chat_id, coin, user_id), json.dumps({BALANCE_FIELD: price, "coins": coins}))
+        held = float(current["coins"])
+        held_price = float(current.get(BALANCE_FIELD) or 0)
+        if held > 0 and held_price > 0:
+            buy_price = (held * held_price + spend) / (held + coins)
+        coins = coins + held
+    r.set(position_key(chat_id, coin, user_id), json.dumps({BALANCE_FIELD: buy_price, "coins": coins}))
     return {"remaining_balance": remaining_balance, "trades": trades, "coins": coins}
 
 

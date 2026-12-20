@@ -103,12 +103,25 @@ class BuyAndSell(unittest.TestCase):
         self.assertEqual(res, {"remaining_balance": 500, "trades": 1, "coins": 0.01})
         self.assertEqual(g.get_position(self.r, CHAT, "btc", ALICE), {"usdt": 50000, "coins": 0.01})
 
-    def test_buy_more_adds_coins_and_takes_latest_price(self):
+    def test_top_up_averages_buy_price(self):
+        g.buy(self.r, CHAT, ALICE, "eth", 200, 2000)  # 0.1 ETH
+        g.buy(self.r, CHAT, ALICE, "eth", 300, 3000)  # +0.1 ETH
+        pos = g.get_position(self.r, CHAT, "eth", ALICE)
+        self.assertAlmostEqual(pos["coins"], 0.2)
+        self.assertAlmostEqual(pos["usdt"], 2500)  # $500 for 0.2 ETH
+
+    def test_top_up_then_sell_reports_real_profit(self):
         g.buy(self.r, CHAT, ALICE, "eth", 200, 2000)
         g.buy(self.r, CHAT, ALICE, "eth", 300, 3000)
         pos = g.get_position(self.r, CHAT, "eth", ALICE)
-        self.assertAlmostEqual(pos["coins"], 0.2)
-        self.assertEqual(pos["usdt"], 3000)  # latest price, not the 2500 average
+        res = g.sell(self.r, CHAT, ALICE, "eth", pos["coins"], 2800, buy_price=pos["usdt"])
+        self.assertAlmostEqual(res["profit_or_loss"], 0.2 * 2800 * (1 - FEE) - 500)
+        self.assertGreater(res["profit_or_loss"], 0)
+
+    def test_top_up_uneven_amounts(self):
+        g.buy(self.r, CHAT, ALICE, "ada", 100, 0.5)  # 200 ADA
+        g.buy(self.r, CHAT, ALICE, "ada", 300, 1.0)  # +300 ADA
+        self.assertAlmostEqual(g.get_position(self.r, CHAT, "ada", ALICE)["usdt"], 400 / 500)
 
     def test_buy_too_much_changes_nothing(self):
         self.assertIsNone(g.buy(self.r, CHAT, ALICE, "btc", 1001, 50000))
