@@ -78,7 +78,7 @@ async def candle(message: types.Message, regexp_command):
         await bot.send_message(chat_id=chat_id, text="Failed to create chart", parse_mode="HTML")
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['fibs ([\s0-9.a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'fibs ([\s0-9.a-zA-Z]*)']))
 async def fibs_chart(message: types.Message, regexp_command):
     chat_id = message.chat.id
     try:
@@ -167,7 +167,7 @@ async def fibs_chart(message: types.Message, regexp_command):
         await bot.send_message(chat_id=chat_id, text="Failed to create chart", parse_mode="HTML")
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['fibex ([\s0-9.a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'fibex ([\s0-9.a-zA-Z]*)']))
 async def fibs_chart_extended(message: types.Message, regexp_command):
     chat_id = message.chat.id
     try:

@@ -493,7 +493,7 @@ async def check_star(message: types.Message):
         await message.reply(f'{message.from_user.first_name} Failed to check stars. ' + str(e))
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['gimme([\s0-9.]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'gimme([\s0-9.]*)']))
 async def add_bag_usd(message: types.Message, regexp_command):
     try:
         if regexp_command is not None:
@@ -516,7 +516,7 @@ async def add_bag_usd(message: types.Message, regexp_command):
         logging.error("Gimme failed:" + str(e))
         await message.reply(f'{message.from_user.first_name} Failed to reset score. Contact... meh')
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['bonus([\s0-9.]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'bonus([\s0-9.]*)']))
 async def add_bag_usd(message: types.Message, regexp_command):
     try:
         if regexp_command is not None:
@@ -539,7 +539,7 @@ async def add_bag_usd(message: types.Message, regexp_command):
         logging.error("Gimme failed:" + str(e))
         await message.reply(f'{message.from_user.first_name} Failed to reset score. Contact... meh')
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['punish([\s0-9.]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'punish([\s0-9.]*)']))
 async def remove_bag_usd(message: types.Message, regexp_command):
     try:
         if regexp_command is not None:
@@ -643,7 +643,7 @@ def user_spent_usd(chat_id, user_id, usd, coin, free_trades=False):
 
 
 
-# @dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['stoploss([\sa-zA-Z]*)']))
+# @dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'stoploss([\sa-zA-Z]*)']))
 # async def create_stop_loss(message: types.Message, regexp_command):
 #     try:
 #         string = regexp_command.group(1)
@@ -678,7 +678,7 @@ def user_spent_usd(chat_id, user_id, usd, coin, free_trades=False):
            
         
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['(gobag)([\sa-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'(gobag)([\sa-zA-Z]*)']))
 async def send_user_balance_from_other_chat(message: types.Message, regexp_command):
     try:
         if regexp_command is not None:
@@ -777,7 +777,7 @@ async def send_user_balance_from_other_chat(message: types.Message, regexp_comma
         logging.warn("Couldnt get hodl data:" + str(e))
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['(bag)([\sa-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'(bag)([\sa-zA-Z]*)']))
 async def send_user_balance(message: types.Message, regexp_command):
     try:
         if regexp_command is not None:
@@ -1119,7 +1119,7 @@ async def process_spend(message: types.Message, state: FSMContext):
         logging.error("BUY ERROR:" + str(e))
         await message.reply(f'{message.from_user.first_name} Fail. You Idiot. Try /grab btc')
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['panic([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'panic([\s0-9.,a-zA-Z]*)']))
 async def set_panic_point(message: types.Message, regexp_command):
     locked, expires = is_account_locked(message.chat.id, message.from_user.id)
     if locked:
@@ -1253,7 +1253,7 @@ async def set_panic_point(message: types.Message):
         logging.error("Panic error: " + str(e))
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['dump ([\s0-9.,a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'dump ([\s0-9.,a-zA-Z]*)']))
 async def set_dump_point(message: types.Message, regexp_command, state: FSMContext):
     try:
         locked, expires = is_account_locked(message.chat.id, message.from_user.id)

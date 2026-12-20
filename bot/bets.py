@@ -4,7 +4,7 @@ import json
 import requests
 import redis
 import asyncio
-import openai
+from . import llm
 from aiogram import Bot, types
 from aiogram.contrib.middlewares.logging import LoggingMiddleware
 from aiogram.dispatcher import Dispatcher, filters
@@ -204,7 +204,7 @@ async def prize_message(chat_id, user_id, name, winning_card):
         return await bot.send_message(chat_id=chat_id, text="PROBLEM GETTING PRIZE for " + name + " ... " + str(e))
 
 
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['swayze([\s@0-9a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'swayze([\s@0-9a-zA-Z]*)']))
 async def add_ghost_card_to_user(message: types.Message, regexp_command):
     to_user = regexp_command.group(1).strip()
     saves = r.scan_iter(SCORE_KEY.format(chat_id=BETS_GAME_CHAT_ID, user_id="*"))
@@ -519,34 +519,20 @@ async def minus_user(message: types.Message):
             r.set(message.chat.id, json.dumps(config))
     await message.reply('user:' + message.from_user.mention)
     
-@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=['ai ([\s@0-9a-zA-Z]*)']))
+@dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'ai ([\s@0-9a-zA-Z]*)']))
 async def call_complete(message: types.Message, regexp_command):
-    openai.api_key = OPENAI
     q = regexp_command.group(1)
     try:
-        response = openai.Completion.create(
-            model="gpt-3.5-turbo",
-            prompt=q,
-            temperature=0.4,
-            max_tokens=2000,
-            top_p=1,
-            frequency_penalty=0,
-            presence_penalty=0
-        )
-        await message.reply(response["choices"][0]["text"])
-    except Exception as e: 
-        await message.reply(e)
-    
-    
-    
+        loop = asyncio.get_event_loop()
+        answer = await loop.run_in_executor(
+            None, lambda: llm.chat("You are Elons A Bot, a helpful, witty assistant in a crypto "
+                                   "Telegram group. Keep answers short.", q, max_tokens=600))
+        await message.reply(answer[:4000] or "🤷")
+    except Exception as e:
+        logging.error("AI command failed: " + str(e))
+        await message.reply("AI is napping: " + str(e)[:100])
+
+
 @dp.message_handler(commands=['models'])
 async def openai_models(message: types.Message):
-    openai.api_key = OPENAI
-    model_lst = openai.Model.list()
-    o = """
-        All The Models:
-        
-    """
-    for i in model_lst['data']:
-        o = o + "\n" + i['id']
-    await message.reply(o)
+    await message.reply("AI model in use: " + llm.describe())
