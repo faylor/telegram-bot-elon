@@ -39,6 +39,7 @@ from .bets import *
 from .user import *
 from .chart import *
 from .bn_wallet import *
+from .robot import *
 
 @dp.message_handler(commands=['elon', 'Elon', 'elon?', 'Elon?', 'help', 'me', 'start'])
 async def send_help(message: types.Message):
@@ -77,7 +78,8 @@ BAGS WALLET (Advanced - Per Chat):
   LEAGUE (Advanced):
     Clear Bags: /clearbags
     Give Everone 1000: /gimme
-    View Ladder: /ladder   
+    View Ladder: /ladder
+    Robot player: /robot (status)  /robotgo (make it trade now)   
     ** Score based on USD. 
 
 HODL WALLET (Basic - Warning Per User!):
@@ -265,6 +267,7 @@ async def on_startup(dp):
     logging.warning('Starting bot connection.')
     logging.error("IS REDIS UP: " + str(r.info))
     await bot.set_webhook(WEBHOOK_URL,drop_pending_updates=True)
+    asyncio.get_event_loop().create_task(robot_loop())
     # twits.prepare_stream()
     # twits.start_stream()
     # get_stream(twits)
