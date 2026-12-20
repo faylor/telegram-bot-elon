@@ -43,6 +43,12 @@ from .prices import get_bn_price, round_sense
 from .virtualwallet import (get_user_bag_score, is_account_locked,
                             update_parking, get_users_live_value)
 from . import gamecore
+from . import derivcore
+from .trading import _vol, _price
+import datetime
+import html
+import random
+from zoneinfo import ZoneInfo
 
 ROBOT_NAME = "MoonBot 🤖🚀"
 ENABLED = os.environ.get("ROBOT_ENABLED", "1") not in ("0", "false", "False", "")
@@ -51,6 +57,13 @@ TAKE_PROFIT = float(os.environ.get("ROBOT_TAKE_PROFIT", "10"))
 STOP_LOSS = float(os.environ.get("ROBOT_STOP_LOSS", "5"))
 MAX_HOLD_HOURS = float(os.environ.get("ROBOT_MAX_HOLD_HOURS", "48"))
 CHECK_EVERY_SECONDS = 300
+# Puts on overextended pumps: if a top gainer is up this much in 24h, MoonBot may
+# bet on a pullback with a slice of its cash before making its normal pick.
+PUT_PUMP_PCT = float(os.environ.get("ROBOT_PUT_PUMP", "25"))
+PUT_CHANCE = float(os.environ.get("ROBOT_PUT_CHANCE", "0.5"))
+PUT_CASH_SHARE = 0.10
+RECAP_HOUR = int(os.environ.get("ROBOT_RECAP_HOUR", "18"))   # Europe/London
+LONDON = ZoneInfo("Europe/London")
 
 STATE_KEY = "{chat_id}_robot_state"
 STABLES = {"usdt", "usdc", "busd", "dai", "tusd", "fdusd", "usdd", "usde", "pyusd",
@@ -249,10 +262,96 @@ async def robot_step(chat_id, force_pick=False):
         symbol = candidates[0]["symbol"]
         line = f"Biggest pump on the board (+{candidates[0]['change_24h']}%). Numbers don't lie, humans do."
     price = next(c["price"] for c in candidates if c["symbol"] == symbol)
+    await _maybe_put(chat_id, user_id, candidates, symbol)
     if await _buy(chat_id, user_id, symbol, price, line):
         state["last_trade"] = now
         state["bought_at"] = now
         _save_state(chat_id, state)
+
+
+async def _maybe_put(chat_id, user_id, candidates, picked):
+    """Sometimes buy a put on a coin that pumped too hard (not the one being bought)."""
+    if derivcore.load(r, chat_id, user_id)["options"]:
+        return  # one bet at a time
+    pumped = [c for c in candidates if c["symbol"] != picked and c["change_24h"] >= PUT_PUMP_PCT]
+    if not pumped or random.random() > PUT_CHANCE:
+        return
+    c = max(pumped, key=lambda x: x["change_24h"])
+    _, cash, _ = get_user_bag_score(chat_id, user_id)
+    spend = float(cash) * PUT_CASH_SHARE
+    if spend < 1:
+        return
+    loop = asyncio.get_event_loop()
+    vol = await loop.run_in_executor(None, _vol, c["symbol"])
+    strike = c["price"] * 0.9
+    put = derivcore.open_option(r, chat_id, user_id, "put", c["symbol"], c["price"], strike, 3,
+                                spend, vol, now=time.time())
+    if "error" in put:
+        return
+    await bot.send_message(
+        chat_id,
+        f"{ROBOT_NAME}: {c['symbol'].upper()} +{c['change_24h']}% in a day? That's not a chart, "
+        f"it's a cliff edge. Bought a <b>PUT</b> @ {round_sense(strike)} for {round_sense(spend)} "
+        f"{PRICES_IN}, 3 days. 📉🍿", parse_mode="HTML")
+
+
+async def ladder(chat_id):
+    """[(first name, total value, user id)] best first: cash + coins + options/shorts/orders."""
+    rows = []
+    prefix = f"{chat_id}_bagscore_"
+    for key in r.scan_iter(SCORE_KEY.format(chat_id=chat_id, user_id="*")):
+        key = key.decode() if isinstance(key, bytes) else key
+        user_id = key[len(prefix):]
+        if not user_id or "*" in user_id:
+            continue
+        _, cash, _ = get_user_bag_score(chat_id, user_id)
+        coins = get_users_live_value(chat_id, user_id)
+        deriv = derivcore.value(r, chat_id, user_id, _price)
+        try:
+            member = await bot.get_chat_member(chat_id, user_id)
+            name = member.user.first_name or "?"
+        except Exception:
+            name = "?"
+        rows.append((name, float(cash) + float(coins) + deriv, user_id))
+    rows.sort(key=lambda x: -x[1])
+    return rows
+
+
+async def daily_recap(chat_id, force=False):
+    """Once a day after RECAP_HOUR London time: leaderboard and a taunt."""
+    state = _state(chat_id)
+    now = datetime.datetime.now(LONDON)
+    today = now.date().isoformat()
+    if not force and (now.hour < RECAP_HOUR or state.get("last_recap") == today):
+        return
+    state["last_recap"] = today
+    _save_state(chat_id, state)
+    rows = await ladder(chat_id)
+    if not rows:
+        return
+    me = await robot_id()
+    medals = ["👑", "🥈", "🥉"]
+    lines = []
+    for i, (name, total, uid) in enumerate(rows):
+        tag = medals[i] if i < 3 else f"{i + 1}."
+        bot_mark = " 🤖" if uid == str(me) else ""
+        lines.append(f"{tag} {html.escape(name)}{bot_mark}  {round_sense(total)}")
+    rank = next((i + 1 for i, row in enumerate(rows) if row[2] == str(me)), None)
+    summary = "; ".join(f"{i + 1}. {n} {round(t)}" for i, (n, t, _) in enumerate(rows[:8]))
+    try:
+        taunt = await asyncio.get_event_loop().run_in_executor(None, lambda: llm.chat(
+            "You are MoonBot, a cocky, funny robot crypto trader in a friendly Telegram paper-trading "
+            "game. Speak as yourself (a robot). Light, cheeky, short. Play money, no disclaimers.",
+            f"Today's leaderboard (USDT): {summary}. You are MoonBot, rank {rank} of {len(rows)}. "
+            "Write one or two sentences of trash talk about the standings, max 220 characters. "
+            "Plain text only.", max_tokens=200, temperature=0.9))
+    except Exception as e:
+        logging.info("recap taunt fallback: %s", e)
+        taunt = ("Still on top. Obviously." if rank == 1 else
+                 "Enjoy it while it lasts, humans. I'm recalibrating.")
+    text = (f"📊 <b>Daily ladder</b>\n<pre>" + "\n".join(lines) + "</pre>\n"
+            f"{ROBOT_NAME}: <i>{html.escape(taunt.strip())[:300]}</i>")
+    await bot.send_message(chat_id, text, parse_mode="HTML")
 
 
 async def robot_loop():
@@ -267,6 +366,10 @@ async def robot_loop():
             await robot_step(str(WALLET_GAME_CHAT_ID))
         except Exception as e:
             logging.error("MoonBot step failed: " + str(e))
+        try:
+            await daily_recap(str(WALLET_GAME_CHAT_ID))
+        except Exception as e:
+            logging.error("Daily recap failed: " + str(e))
         await asyncio.sleep(CHECK_EVERY_SECONDS)
 
 
@@ -293,6 +396,10 @@ async def robot_status(message: types.Message):
                              f"{round_sense(float(price))} ({(float(price) / buy_price - 1) * 100:+.1f}%)")
         else:
             lines.append("Holding nothing. Plotting. 🧠")
+        for c in derivcore.load(r, chat_id, user_id)["options"]:
+            hours = max(0, c["expires"] - time.time()) / 3600
+            lines.append(f"📜 {c['kind'].upper()} {c['coin'].upper()} @ {round_sense(c['strike'])} "
+                         f"(paid {round_sense(c['paid'])}, {hours:.0f}h left)")
         locked, expires = is_account_locked(chat_id, user_id)
         if locked:
             lines.append(f"🐢 Red-shelled until {expires}")
@@ -300,6 +407,11 @@ async def robot_status(message: types.Message):
     except Exception as e:
         logging.error("MoonBot status failed: " + str(e))
         await message.reply("MoonBot is rebooting. Beep.")
+
+
+@dp.message_handler(commands=['recap'])
+async def recap_now(message: types.Message):
+    await daily_recap(str(message.chat.id), force=True)
 
 
 @dp.message_handler(commands=['robotgo'])

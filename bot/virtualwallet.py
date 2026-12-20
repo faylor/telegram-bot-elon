@@ -28,6 +28,7 @@ from .virtualwallet_star import StarCard, update_open_stars
 from .prices import get_ath_ranks, get_price, get_simple_price_gecko, get_simple_prices_gecko, coin_price, round_sense, coin_price_realtime, get_bn_price
 from .user import get_user_price_config, get_user_prizes, delete_card, clear_users_cards, clear_cards, setup_cards
 from . import gamecore
+from . import derivcore
 
 
 
@@ -92,6 +93,8 @@ async def reset_bags(message: types.Message):
         for key in saves:
             key = key.decode('utf-8')
             r.delete(key)
+        for key in list(r.scan_iter(derivcore.deriv_pattern(str(message.chat.id)))):
+            r.delete(key)  # options, shorts and orders go too
         saves = r.scan_iter(SCORE_KEY.format(chat_id=str(message.chat.id), user_id="*"))
         for key in saves:
             key = key.decode('utf-8')
@@ -788,7 +791,8 @@ async def totals_user_scores2(message: types.Message):
                 user_id = key.replace(chat_id + "_bagscore_", "")
                 user_member = await bot.get_chat_member(chat_id, user_id)
                 js = json.loads(value)
-                score_live = get_users_live_value(chat_id, user_id)
+                score_live = get_users_live_value(chat_id, user_id) + derivcore.value(
+                    r, chat_id, user_id, lambda c: float(get_bn_price(c, PRICES_IN) or 0))
                 score_usd = float(js[PRICES_IN.lower()])
                 score_usd_str = str(round_sense(score_usd)).ljust(8, ' ')
                 trades_used = int(js["trades"])

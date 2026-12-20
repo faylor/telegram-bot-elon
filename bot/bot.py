@@ -30,6 +30,7 @@ dp.middleware.setup(LoggingMiddleware())
 twits = Twits()
 data_watcher = Bntream()
 
+from .trading import trading_loop  # first: see bot/trading.py
 from .shoppinglist import *
 from .watchalts import *
 from .watchlist import *
@@ -79,7 +80,11 @@ BAGS WALLET (Advanced - Per Chat):
     Clear Bags: /clearbags
     Give Everone 1000: /gimme
     View Ladder: /ladder
-    Robot player: /robot (status)  /robotgo (make it trade now)   
+    Robot player: /robot (status)  /robotgo (make it trade now)  /recap (daily ladder now)
+    Bets that it falls/rises: /put btc -10% 3d 200   /call btc +10% 3d 200   (no amount = quote)
+    Short: /short sol 25%   close: /cover sol
+    Orders: /limitbuy btc 60000 200   /limitsell btc 80000 50%   /stop eth 2500
+    See them: /positions    cancel an order: /cancelorder 7
     ** Score based on USD. 
 
 HODL WALLET (Basic - Warning Per User!):
@@ -270,6 +275,7 @@ async def on_startup(dp):
     logging.error("IS REDIS UP: " + str(r.info))
     await bot.set_webhook(WEBHOOK_URL,drop_pending_updates=True)
     asyncio.get_event_loop().create_task(robot_loop())
+    asyncio.get_event_loop().create_task(trading_loop())
     # twits.prepare_stream()
     # twits.start_stream()
     # get_stream(twits)
