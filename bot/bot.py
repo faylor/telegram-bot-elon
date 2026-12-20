@@ -31,6 +31,7 @@ twits = Twits()
 data_watcher = Bntream()
 
 from .trading import trading_loop  # first: see bot/trading.py
+from . import quicktrade  # noqa: F401  bare /grab and /dump buttons, before the old handlers
 from .shoppinglist import *
 from .watchalts import *
 from .watchlist import *
@@ -68,8 +69,8 @@ WATCH COINS (PER CHAT):
   View ATH on watch list: /alts
 
 BAGS WALLET (Advanced - Per Chat):
-  Buy: /grab btc
-  Sell: /dump btc
+  Buy: /grab (buttons) or /grab btc
+  Sell: /dump (buttons for what you hold) or /dump btc
   View Balance (in user price setting): /bag     
   View Balance in BTC: /bag btc     
   View Balance in USD: /bag usd
