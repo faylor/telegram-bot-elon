@@ -1,0 +1,17 @@
+[project]
+name = "shopbot"
+version = "0.1.0"
+description = "Telegram shopping list synced with a Home Assistant to-do list"
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.13,<4",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
