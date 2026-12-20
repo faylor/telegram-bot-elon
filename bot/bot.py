@@ -120,9 +120,11 @@ Fun:
   /remind
 
 RANDOM:
-  /pickup   (shopping list)
-  /+<anything> (add to list)
-  /-<anything> (remove from list)
+  /pickup   (shopping list, numbered)
+  /+ milk, eggs   (add, commas for several)
+  /- eggs  or  /- 2   (remove by name, number or part of a name)
+  /shop   (tap items off while shopping)
+  /clearlist   (empty the list)
 
 * NOTHING I SAY IS FINANCIAL ADVICE * NOTHING! Built For Fun.
 
