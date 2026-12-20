@@ -1,7 +1,7 @@
 """Run with `python -m shopbot`. Settings come from environment variables:
 
   TELEGRAM_TOKEN     token from @BotFather (a new bot, not the game bot)
-  HA_URL             e.g. http://192.168.1.10:8123 (or http://localhost:8123 with host networking)
+  HA_URL             Home Assistant's address, e.g. http://192.168.50.192 (HA OS VM, port 80)
   HA_TOKEN           Home Assistant long-lived access token
   ALLOWED_CHAT_IDS   comma-separated chat ids that may use the list (send /id to find one)
   TODO_ENTITY        optional, default todo.shopping_list
