@@ -79,7 +79,7 @@ BAGS WALLET (Advanced - Per Chat):
     Give Everone 1000: /gimme
     View Ladder: /ladder
     Robot player: /robot (status)  /robotgo (make it trade now)  /recap (daily ladder now)
-    Bets that it falls/rises: /put btc -10% 3d 200   /call btc +10% 3d 200   (no amount = quote)
+    Bets that it falls/rises: /put or /call for buttons, or type /put xrp -3% 3d 1000 (any order)
     Short: /short sol 25%   close: /cover sol
     Orders: /limitbuy btc 60000 200   /limitsell btc 80000 50%   /stop eth 2500
     See them: /positions    cancel an order: /cancelorder 7

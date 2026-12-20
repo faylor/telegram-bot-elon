@@ -5,8 +5,8 @@ Imported first in bot.py: older handlers match regexes anywhere in the text (one
 grabs any command containing '$'), so these exact commands must be registered
 before them. Keep this module free of imports that register handlers.
 
-  /put btc [-5%|65000] [3d] [$200|25%]   no amount = just a quote
-  /call btc [+5%|80000] [3d] [$200|25%]
+  /put xrp -3% 3d 1000   any order; /put or /put xrp alone gives a quote with buttons
+  /call btc +10% 7d 25%
   /short sol 200|25%          /cover sol | /cover 7
   /limitbuy btc 60000 200|25% /limitsell btc 80000 [50%]   /stop btc 55000 [100%]
   /positions                  /cancelorder 7   (orders only)
@@ -88,6 +88,95 @@ def _usd(x):
 
 
 # ---------- options ----------
+# Typed:   /put xrp -3% 3d 1000   (any order; no amount = quote with buttons)
+# Buttons: /put or /put xrp -> a live quote with strike / expiry / amount buttons.
+# Each button's callback data carries the whole selection, so nothing is stored:
+#   o|<p or c>|<coin>|<owner user id>|<strike %>|<days>|<amount code>|<action>
+# amount code: dollars ('250'), '<n>p' for n% of cash, '0' for none yet.
+# action: 's' show/update, 'b' buy, 'x' close.
+
+POPULAR = ["btc", "eth", "sol", "xrp", "doge", "ada"]
+STRIKES = [3, 5, 10, 20]
+EXPIRIES = [1, 3, 7, 14]
+AMOUNTS = ["100", "250", "500", "1000", "25p", "50p"]
+
+
+def _amount_label(code):
+    return f"{code[:-1]}% cash" if code.endswith("p") else f"${code}"
+
+
+def _amount_text(code):
+    return code[:-1] + "%" if code.endswith("p") else code
+
+
+def _cb(kind, coin, owner, pct, days, amt, act):
+    pct_s = f"{pct:g}"
+    return f"o|{kind[0]}|{coin}|{owner}|{pct_s}|{days}|{amt}|{act}"
+
+
+def _keyboard(kind, coin, owner, pct, days, amt):
+    kb = types.InlineKeyboardMarkup(row_width=4)
+    sign = "-" if kind == "put" else "+"
+    mark = lambda on, text: ("✅ " if on else "") + text
+    kb.row(*[types.InlineKeyboardButton(mark(float(pct) == s_, f"{sign}{s_}%"),
+                                        callback_data=_cb(kind, coin, owner, s_, days, amt, "s"))
+             for s_ in STRIKES])
+    kb.row(*[types.InlineKeyboardButton(mark(int(days) == d_, f"{d_}d"),
+                                        callback_data=_cb(kind, coin, owner, pct, d_, amt, "s"))
+             for d_ in EXPIRIES])
+    for row in (AMOUNTS[:3], AMOUNTS[3:]):
+        kb.row(*[types.InlineKeyboardButton(mark(amt == a_, _amount_label(a_)),
+                                            callback_data=_cb(kind, coin, owner, pct, days, a_, "s"))
+                 for a_ in row])
+    buy_text = f"🟢 Buy {kind.upper()} for {_amount_label(amt)}" if amt != "0" else "👆 pick an amount"
+    kb.row(types.InlineKeyboardButton(buy_text, callback_data=_cb(kind, coin, owner, pct, days, amt,
+                                                                  "b" if amt != "0" else "s")),
+           types.InlineKeyboardButton("✖", callback_data=_cb(kind, coin, owner, pct, days, amt, "x")))
+    return kb
+
+
+def _coin_keyboard(kind, owner):
+    kb = types.InlineKeyboardMarkup(row_width=3)
+    kb.add(*[types.InlineKeyboardButton(c.upper(), callback_data=_cb(kind, c, owner, 5, 3, "0", "s"))
+             for c in POPULAR])
+    return kb
+
+
+def _quote_text(kind, coin, spot, strike, days, vol, premium, spend=None):
+    word = "below" if kind == "put" else "above"
+    icon = "📉" if kind == "put" else "📈"
+    lines = [f"{icon} <b>{kind.upper()} {coin.upper()}</b> · strike {_usd(strike)} "
+             f"({(strike / spot - 1) * 100:+.1f}%) · {days} day{'s' if days != 1 else ''}",
+             f"Now {_usd(spot)} · volatility {vol:.0%} · premium {_usd(premium)} per {coin.upper()}"]
+    if spend:
+        qty = spend / premium
+        lines.append(f"<b>{_usd(spend)}</b> covers {round_sense(qty)} {coin.upper()}. If it's {word} "
+                     f"{_usd(strike)} at expiry you get the difference × {round_sense(qty)}; "
+                     f"otherwise you lose the {_usd(spend)}.")
+    else:
+        lines.append(f"Pays the difference per coin if {coin.upper()} is {word} {_usd(strike)} "
+                     f"at expiry; otherwise you lose what you paid.")
+    return "\n".join(lines)
+
+
+async def _market(coin):
+    spot = await _run(_price, coin)
+    if not spot:
+        raise ValueError(f"No price for {coin.upper()} right now.")
+    return spot, await _run(_vol, coin)
+
+
+def _buy_option(chat_id, user_id, kind, coin, spot, strike, days, spend, vol):
+    """Returns the reply text (success or the reason it failed)."""
+    c = d.open_option(r, chat_id, user_id, kind, coin, spot, strike, days, spend, vol, now=time.time())
+    if "error" in c:
+        reasons = {"balance": "Not enough cash.", "worthless": "That strike is too far away to price.",
+                   "amount": "Amount has to be more than 0."}
+        return False, reasons.get(c["error"], c["error"])
+    return True, (f"📜 #{c['id']} {kind.upper()} {round_sense(c['qty'])} {coin.upper()} @ {_usd(strike)}, "
+                  f"expires in {days}d. Paid {_usd(spend)} ({_usd(c['edge'])} house edge to Free Parking). "
+                  f"Cash {_usd(c['balance'])}. /positions")
+
 
 async def _option(message, kind):
     g = await _guard(message)
@@ -95,38 +184,69 @@ async def _option(message, kind):
         return
     chat_id, user_id, args = g
     if not args:
-        ex = "-10%" if kind == "put" else "+10%"
-        return await message.reply(f"/{kind} COIN [strike] [days] [amount]\n"
-                                   f"e.g. /{kind} btc {ex} 3d 200  (no amount = quote)")
+        return await message.reply(f"{'📉' if kind == 'put' else '📈'} {kind.upper()} on which coin? "
+                                   f"(or type /{kind} xrp -5% 3d 250)",
+                                   reply_markup=_coin_keyboard(kind, user_id))
     coin = args[0].lower()
     try:
-        spot = await _run(_price, coin)
-        if not spot:
-            return await message.reply(f"No price for {coin.upper()} right now.")
-        strike = d.parse_strike(args[1] if len(args) > 1 else None, spot, kind)
-        days = d.parse_days(args[2] if len(args) > 2 else None)
-        vol = await _run(_vol, coin)
-        premium, _ = d.quote(kind, spot, strike, days, vol)
-        if len(args) < 4:
-            word = "below" if kind == "put" else "above"
-            return await message.reply(
-                f"{kind.upper()} {coin.upper()} strike {_usd(strike)} ({(strike / spot - 1) * 100:+.1f}%), "
-                f"{days}d. Now {_usd(spot)}, vol {vol:.0%}.\n"
-                f"Premium {_usd(premium)} per coin. Pays the difference per coin if {coin.upper()} "
-                f"is {word} {_usd(strike)} at expiry; otherwise you lose the premium.\n"
-                f"Buy: /{kind} {coin} {args[1] if len(args) > 1 else ''} {days}d 200".replace("  ", " "))
-        spend = _amount(args[3], chat_id, user_id)
+        spot, vol = await _market(coin)
+        a = d.parse_option_args(args[1:], spot, kind)
+        premium, _ = d.quote(kind, spot, a["strike"], a["days"], vol)
+        if a["amount"] is None:
+            pct = a["pct"] if a["pct"] in STRIKES else round(a["pct"], 1)
+            return await message.reply(_quote_text(kind, coin, spot, a["strike"], a["days"], vol, premium),
+                                       parse_mode="HTML",
+                                       reply_markup=_keyboard(kind, coin, user_id, pct, a["days"], "0"))
+        spend = _amount(a["amount"], chat_id, user_id)
     except ValueError as e:
-        return await message.reply(f"Didn't get that: {e}")
-    c = d.open_option(r, chat_id, user_id, kind, coin, spot, strike, days, spend, vol, now=time.time())
-    if "error" in c:
-        reasons = {"balance": "Not enough cash.", "worthless": "That strike is too far away to price.",
-                   "amount": "Amount has to be more than 0."}
-        return await message.reply(reasons.get(c["error"], c["error"]))
-    await message.reply(
-        f"📜 #{c['id']} {kind.upper()} {round_sense(c['qty'])} {coin.upper()} @ {_usd(strike)}, "
-        f"expires in {days}d. Paid {_usd(spend)} ({_usd(c['edge'])} house edge to Free Parking). "
-        f"Cash {_usd(c['balance'])}.")
+        return await message.reply(f"Didn't get that: {e}\ne.g. /{kind} {coin} -5% 3d 250, or /{kind} {coin} for buttons")
+    _, text = _buy_option(chat_id, user_id, kind, coin, spot, a["strike"], a["days"], spend, vol)
+    await message.reply(text)
+
+
+@dp.callback_query_handler(lambda c: c.data and c.data.startswith("o|"))
+async def option_buttons(call: types.CallbackQuery):
+    try:
+        _, k, coin, owner, pct, days, amt, act = call.data.split("|")
+    except ValueError:
+        return await call.answer()
+    kind = "put" if k == "p" else "call"
+    if str(call.from_user.id) != owner:
+        return await call.answer(f"These are someone else's buttons. Type /{kind} for your own.",
+                                 show_alert=True)
+    if act == "x":
+        await call.answer("Closed")
+        return await call.message.delete()
+    chat_id = str(call.message.chat.id)
+    pct, days = float(pct), int(days)
+    try:
+        spot, vol = await _market(coin)
+    except ValueError as e:
+        return await call.answer(str(e), show_alert=True)
+    strike = d.parse_strike(f"{pct}%", spot, kind)
+    premium, _ = d.quote(kind, spot, strike, days, vol)
+    if act == "b":
+        locked, expires = gamecore.is_account_locked(r, chat_id, owner)
+        if locked:
+            return await call.answer(f"RED SHELL! No trading until {expires}.", show_alert=True)
+        # One purchase per quote message, even if Buy is tapped twice quickly.
+        if not r.set(f"optbuy_{chat_id}_{call.message.message_id}", "1", nx=True, ex=600):
+            return await call.answer()
+        spend = _amount(_amount_text(amt), chat_id, owner)
+        ok, text = _buy_option(chat_id, owner, kind, coin, spot, strike, days, spend, vol)
+        if not ok:
+            r.delete(f"optbuy_{chat_id}_{call.message.message_id}")
+            return await call.answer(text, show_alert=True)
+        await call.answer("Bought ✅")
+        return await call.message.edit_text(text)
+    spend = _amount(_amount_text(amt), chat_id, owner) if amt != "0" else None
+    await call.answer()
+    try:
+        await call.message.edit_text(_quote_text(kind, coin, spot, strike, days, vol, premium, spend),
+                                     parse_mode="HTML",
+                                     reply_markup=_keyboard(kind, coin, owner, pct, days, amt))
+    except Exception as e:  # "message is not modified" when the same button is tapped again
+        logging.debug("edit skipped: %s", e)
 
 
 @dp.message_handler(commands=['put'])
