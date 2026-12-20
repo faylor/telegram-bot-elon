@@ -55,3 +55,24 @@ class Callbacks(unittest.TestCase):
         for row in kb.inline_keyboard:
             for b in row:
                 self.assertLessEqual(len(b.callback_data.encode()), 64)
+
+
+@unittest.skipIf(t is None, "needs the bot's dependencies: " + WHY)
+class QuickTrade(unittest.TestCase):
+    def test_callbacks_fit(self):
+        from bot import quicktrade as q
+        for data in (q._gcb("pepeusdc", OWNER, "100p", "b"), q._dcb("pepeusdc", OWNER, 100, "b")):
+            self.assertLessEqual(len(data.encode()), 64, data)
+
+    def test_bare_filter(self):
+        from bot import quicktrade as q
+
+        class Msg:
+            def __init__(self, args):
+                self.args = args
+
+            def get_args(self):
+                return self.args
+        self.assertTrue(q._bare(Msg("")))
+        self.assertTrue(q._bare(Msg("  ")))
+        self.assertFalse(q._bare(Msg("btc")))
