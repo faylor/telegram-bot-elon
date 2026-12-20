@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 jobs:
   lock:
     runs-on: ubuntu-latest
@@ -25,4 +26,9 @@ jobs:
             git add uv.lock shopbot/uv.lock
             git commit -m "Update uv.lock"
             git push
+            # Commits made with GITHUB_TOKEN don't trigger workflows, so start the
+            # tests on the new lockfile explicitly.
+            gh workflow run tests.yml --ref "${GITHUB_REF_NAME}"
           fi
+        env:
+          GH_TOKEN: ${{ github.token }}
