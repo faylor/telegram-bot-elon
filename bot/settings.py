@@ -41,10 +41,6 @@ OPENAI = os.environ.get("OPENAI")
 BETS_GAME_CHAT_ID = os.environ.get("BETS_GAME_CHAT_ID")
 WALLET_GAME_CHAT_ID = os.environ.get("WALLET_GAME_CHAT_ID")
 
-SCORE_KEY = "{chat_id}_bagscore_{user_id}"
-STAR_KEY = "{chat_id}_star_{user_id}"
-SCORE_LOG_KEY = "{chat_id}_baglog_{user_id}"
-TRADE_LOCK_KEY = "{chat_id}_baglock_{user_id}"
-PRICES_IN = "USDT"
-MAX_TRADES = 12500
-FEE = 0.0022
+# Redis key formats and game constants live in keys.py (no env vars, so tests can import them).
+from .keys import (SCORE_KEY, STAR_KEY, SCORE_LOG_KEY, TRADE_LOCK_KEY,  # noqa: F401,E402
+                   PRICES_IN, MAX_TRADES, FEE)

@@ -27,6 +27,7 @@ from .bot import bot, dp, r, get_change_label
 from .virtualwallet_star import StarCard, update_open_stars
 from .prices import get_ath_ranks, get_price, get_simple_price_gecko, get_simple_prices_gecko, coin_price, round_sense, coin_price_realtime, get_bn_price
 from .user import get_user_price_config, get_user_prizes, delete_card, clear_users_cards, clear_cards, setup_cards
+from . import gamecore
 
 
 
@@ -66,23 +67,10 @@ def fire_and_forget(f):
     return wrapped
 
 def get_open_trades2(user, chat_id):
-    saves = r.scan_iter("At_" + chat_id + "_*_" + user)
-    if saves is None:
-        return 0
-    else:
-        c = 0
-        for s in saves:
-            c = c + 1
-        return c
+    return gamecore.count_open_positions(r, chat_id, user)
 
 def get_symbol_list2(symbols):
-    if "," in symbols:
-        symbol_split = symbols.split(",")
-    elif " " in symbols:
-        symbol_split = symbols.split()
-    else:
-        symbol_split = [symbols]
-    return symbol_split
+    return gamecore.get_symbol_list(symbols)
 
 @dp.message_handler(state='*', commands=['cancel', 'Cancel'])
 @dp.message_handler(Text(equals='cancel', ignore_case=True), state='*')
@@ -319,7 +307,9 @@ async def use_card_to_user(message: types.Message, state: FSMContext):
                         remaining_balance = usd
                         ii = 0
                         new_coins = []
-                        while remaining_balance > 0 and ii < 4:
+                        attempts = 0
+                        while remaining_balance > 0 and ii < 4 and attempts < 20:
+                            attempts = attempts + 1
                             coin = random.choice(data_ath)
                             ratio = float(1/(4-ii))
                             new_balance = await grab_for_user(chat_id=chat_id, user_id=to_user_id, coin=coin, balance=remaining_balance, ratio=ratio)
@@ -342,8 +332,7 @@ async def use_card_to_user(message: types.Message, state: FSMContext):
                     user_member = await bot.get_chat_member(chat_id, to_user_id)
                     mention_name = user_member.user.mention
                     if data["to_user"] == mention_name:
-                        twenty_four = datetime.datetime.now() + datetime.timedelta(hours=24)
-                        saves = r.set(TRADE_LOCK_KEY.format(chat_id=chat_id, user_id=to_user_id), json.dumps({"expires": str(twenty_four)}))
+                        gamecore.lock_account(r, chat_id, to_user_id, hours=24)
                         ok = delete_card(message.from_user.id, data["chat_id"], "red_shell")
                         await message.reply(f"LOCKED ACCOUNT! Ouchy {mention_name}!", reply_markup=markup)
                         break
@@ -354,24 +343,14 @@ async def use_card_to_user(message: types.Message, state: FSMContext):
 
 async def grab_for_user(chat_id, user_id, coin, balance, ratio):
     spend = float(balance) * ratio
-    price = get_bn_price(coin, PRICES_IN) 
+    price = get_bn_price(coin, PRICES_IN)
     if price == 0:
         return balance
-    remaining_balance, _ = user_spent_usd(chat_id, user_id, spend, coin, free_trades=True)
-    coins = spend/price
-    js = r.get("At_" + chat_id + "_" + coin + "_" + user_id)
-    if js is not None:
-        js = json.loads(js.decode('utf-8'))
-        current_coins = js["coins"]
-        coins = coins + float(current_coins)
+    result = gamecore.buy(r, chat_id, user_id, coin, spend, price, free_trades=True)
+    if result is None:
+        return balance
+    return result["remaining_balance"]
 
-    js = {}
-    js[PRICES_IN.lower()] = price
-    js["coins"] = coins 
-    
-    r.set("At_" + chat_id + "_" + coin + "_" + user_id, json.dumps(js))
-
-    return remaining_balance
 
 @dp.message_handler(commands=['burn'])
 async def burn_card(message: types.Message, state: FSMContext):
@@ -421,28 +400,10 @@ def date_hook(json_dict):
     return json_dict
 
 def is_account_locked(chat_id, user_id):
-    saves = r.get(TRADE_LOCK_KEY.format(chat_id=chat_id, user_id=user_id))
-    if saves is not None:
-        js = json.loads(saves, object_hook=date_hook)
-        if "expires" in js:
-            expiry = js["expires"]
-            if datetime.datetime.now() < expiry:
-                return True, expiry
-            else:
-                r.delete(TRADE_LOCK_KEY.format(chat_id=chat_id, user_id=user_id))
-                return False, None
-    return False, None
+    return gamecore.is_account_locked(r, chat_id, user_id)
 
 def add_tokens_to_user(chat_id, user_id, tokens):
-    try:
-        key = SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id))
-        save = r.get(key)
-        if save is not None:
-            js = json.loads(save.decode("utf-8"))
-            js["trades"] = int(js["trades"]) - tokens
-            r.set(key, json.dumps(js))
-    except Exception as e:
-        print("add_tokens_to_user: " + str(e))
+    gamecore.add_tokens_to_user(r, chat_id, user_id, tokens)
 
 async def add_star_to_user(chat_id, user_id, tokens):
     try:
@@ -456,18 +417,8 @@ async def add_star_to_user(chat_id, user_id, tokens):
         print('main(): Finished')
 
 async def add_coin_to_user(chat_id, user_id, amount=20000):
-    try:
-        key = SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id))
-        save = r.get(key)
-        if save is not None:
-            js = json.loads(save.decode("utf-8"))
-            if "usdt" in js:
-                js["usdt"] = int(js["usdt"]) + amount
-                r.set(key, json.dumps(js))
-        
-    except Exception as e:
-        print("add_coin_to_user: " + str(e))
-    
+    gamecore.add_coin_to_user(r, chat_id, user_id, amount)
+
 @fire_and_forget
 def check_account_after(star, delay):
     try:
@@ -591,92 +542,10 @@ async def get_log(message: types.Message):
 
 
 def get_user_bag_score(chat_id, user_id):
-    try:
-        key =  SCORE_KEY.format(chat_id=str(chat_id), user_id=user_id)
-        js = r.get(key)
-        if js is not None:
-            js = js.decode('utf-8')
-            js = json.loads(js)
-            return float(js["live"]), float(js[PRICES_IN.lower()]), int(js["trades"])
-        else:
-            if PRICES_IN.lower() == "btc":
-                amount = 1
-            else:
-                amount = 1000
-            js = {"live": 0, PRICES_IN.lower(): amount, "trades": 0}
-            r.set(key, json.dumps(js))
-            return 0, amount, 0
-    except Exception as e:
-        logging.error("FAILED to save user score for bag:" + str(e))
-
+    return gamecore.get_user_bag_score(r, chat_id, user_id)
 
 def user_spent_usd(chat_id, user_id, usd, coin, free_trades=False):
-    try:
-        _, account_usd, trade_count = get_user_bag_score(chat_id, user_id)
-        if account_usd is None:
-            account_usd = 0
-        new_account_usd = account_usd - usd
-        if new_account_usd < 0:
-            return None
-        new_account_usd = round(new_account_usd, 8)
-        if free_trades:
-            new_trades_count = trade_count
-        else:
-            new_trades_count = trade_count + 1
-        key =  SCORE_KEY.format(chat_id=str(chat_id), user_id=user_id)
-        js = {"live": 0, PRICES_IN.lower(): new_account_usd, "trades": new_trades_count}
-        r.set(key, json.dumps(js))
-        # log_key =  SCORE_LOG_KEY.format(chat_id=str(chat_id), user_id=user_id)
-        # current_log = r.get(log_key)
-        # if current_log is None:
-        #     current_log = []
-        # else:
-        #     current_log = json.loads(current_log.decode("utf-8"))
-        # current_log.append({"time": str(datetime.datetime.now()),"change": usd, "coin": coin, "balance":{"live": 0, PRICES_IN.lower(): new_account_usd}})
-        # r.set(log_key, json.dumps(current_log))
-        log_key =  SCORE_LOG_KEY.format(chat_id=str(chat_id), user_id=user_id)
-        r.delete(log_key)
-        return new_account_usd, new_trades_count
-    except Exception as e:
-        logging.error("FAILED to save user score for bag:" + str(e))
-        return None
-
-
-
-# @dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'stoploss([\sa-zA-Z]*)']))
-# async def create_stop_loss(message: types.Message, regexp_command):
-#     try:
-#         string = regexp_command.group(1)
-#         split_st = string.strip().split()
-#         coin = split_st[0]
-#         amount = float(split_st[0])
-#         chat_id = str(message.chat.id)
-#         user_id = message.from_user.id
-#         saves = r.get("SL_" + coin.upper())
-#         if saves is None:
-#             saves = {amount: [{"c": chat_id, "u": user_id}]}
-#         else:
-#             saves = json.loads(saves.decode("utf-8"))
-#             i = 0
-#             for key in saves.keys():
-#                 if saves[key] is not None:
-#                     for s in saves[key]:
-#                         if s["u"] == user_id and s["c"] == chat_id:
-#                             saves[i] = 
-#                 i = i + 1
-                
-#     except Exception as e:
-#         logging.error("FAILED to create stop loss:" + str(e))
-#         return None
-
-# def trigger_stop_losses(price):
-#     saves = r.get("SL_BTC")
-#     if saves is not None:
-#         saves = json.loads(saves.decode("utf-8"))
-#         for key in saves.keys():
-
-           
-        
+    return gamecore.user_spent_usd(r, chat_id, user_id, usd, coin, free_trades)
 
 @dp.message_handler(filters.RegexpCommandsFilter(regexp_commands=[r'(gobag)([\sa-zA-Z]*)']))
 async def send_user_balance_from_other_chat(message: types.Message, regexp_command):
@@ -901,43 +770,7 @@ def get_users_live_value(chat_id, user_id):
         return 0
 
 def swap_users_bags(chat_id, user_id_one, user_id_two):
-    try:
-        score_one = r.get(SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id_one)))
-        score_two = r.get(SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id_two)))
-        js_one = json.loads(score_one)
-        js_two = json.loads(score_two)
-        score_usd_one = js_one[PRICES_IN.lower()]
-        score_usd_two = js_two[PRICES_IN.lower()]
-        js_one[PRICES_IN.lower()] = score_usd_two
-        js_two[PRICES_IN.lower()] = score_usd_one
-        r.set(SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id_one)), json.dumps(js_one))
-        r.set(SCORE_KEY.format(chat_id=str(chat_id), user_id=str(user_id_two)), json.dumps(js_two))
-
-        saves_one = r.scan_iter("At_" + str(chat_id) + "_*_" + str(user_id_one))
-        saves_two = r.scan_iter("At_" + str(chat_id) + "_*_" + str(user_id_two))
-
-        keys_two = []
-        values_two = []
-        for key in saves_two:
-            keys_two.append(key.decode('utf-8'))
-            values_two.append(r.get(key))
-            r.delete(key)
-        
-        for key in saves_one:
-            key = key.decode('utf-8')
-            new_key = key.replace(str(user_id_one), str(user_id_two))
-            r.set(new_key, r.get(key))
-            r.delete(key)
-
-        i = 0
-        for key in keys_two:
-            new_key = key.replace(str(user_id_two), str(user_id_one))
-            r.set(new_key, values_two[i])
-            i = i + 1
-        return 1     
-    except Exception as e:
-        logging.warn("Couldnt swap bags:" + str(e))
-        return 0
+    return gamecore.swap_users_bags(r, chat_id, user_id_one, user_id_two)
 
 @dp.message_handler(commands=['ladder'])
 async def totals_user_scores2(message: types.Message):
@@ -1050,21 +883,10 @@ async def process_spend(message: types.Message, state: FSMContext):
     try:
         async with state.proxy() as data:
             markup = types.ReplyKeyboardRemove()
-            spent_response = message.text.lower().strip()
-        
-            if spent_response == "100%":
-                spend = float(data['balance'])
-            elif spent_response == "75%":
-                spend = float(data['balance']) * 0.75
-            elif spent_response == "50%":
-                spend = float(data['balance']) * 0.50
-            elif spent_response == "25%":
-                spend = float(data['balance']) * 0.25
-            elif spent_response == "cancel":
+            spend = gamecore.amount_from_choice(message.text, data['balance'])
+            if spend is None:
                 await state.finish()
                 return await message.reply("Cancelled.", reply_markup=markup)
-            else:
-                spend = float(message.text)
             if spend <= 0:
                 await state.finish()
                 return await message.reply("Coin error, <= 0.")
@@ -1079,23 +901,10 @@ async def process_spend(message: types.Message, state: FSMContext):
             if spend <= 0 or price == 0:
                 return await message.reply("Total Spend or price has gotta be a more than 0.\nHow old are you? (digits only)")
 
-            remaining_balance, trades_count = user_spent_usd(chat_id, user_id, spend, data['coin'])
-            if remaining_balance is None:
+            bought = gamecore.buy(r, chat_id, user_id, data['coin'], spend, price)
+            if bought is None:
                 return await message.reply("Total Spend is more than Account Balance\nHow old are you? (digits only)")
-                
-            coins = spend/price
-            
-            js = r.get("At_" + chat_id + "_" + data['coin'] + "_" + user_id)
-            if js is not None:
-                js = json.loads(js.decode('utf-8'))
-                current_coins = js["coins"]
-                coins = coins + float(current_coins)
-
-            js = {}
-            js[PRICES_IN.lower()] = data['price_usd']
-            js["coins"] = coins 
-            
-            r.set("At_" + chat_id + "_" + data['coin'] + "_" + user_id, json.dumps(js))
+            remaining_balance, trades_count, coins = bought["remaining_balance"], bought["trades"], bought["coins"]
             # And send message
             await bot.send_message(
                 message.chat.id,
@@ -1138,29 +947,22 @@ async def panic_sell(user_id, chat_id, to_symbol, message, free_trades=False):
         if 'btc' in to_symbol.lower():
             return await bot.send_message(chat_id=message.chat.id, text='Sorry, BTC panic not yet implemented. Try /panic then buy BTC.')
         total_fees = 0
-        keys = r.scan_iter("At_" + chat_id + "_*_" + user_id)
-        for key in keys:
-            js = r.get(key).decode('utf-8')
-            symbol = str(key.decode('utf-8')).replace(f"At_{chat_id}_","").replace(f"_{user_id}","")
-            logging.error("COIN: " + symbol)
+        for symbol, position in gamecore.list_positions(r, chat_id, user_id):
+            logging.info("Panic selling: " + symbol)
             sale_price_usd = get_bn_price(symbol, PRICES_IN)
             if sale_price_usd <= 0:
                 return await bot.send_message(chat_id=message.chat.id, text='Sorry, the api returning 0 for this coin. Needs attention.')
 
-            if js is not None:
-                js = json.loads(js)
-                price_usd = js[PRICES_IN.lower()]
-                available_coins = js["coins"]
-            else:
-                return await bot.send_message(chat_id=message.chat.id, text='Sorry, the api didnt return for ' + key + ' so we have stopped panic sale.')
-
-            sale_usd = available_coins * sale_price_usd 
-            fee = sale_usd * FEE
-            user_profit = sale_usd - fee
-            new_balance, trades_count = user_spent_usd(chat_id, user_id, -1 * user_profit, symbol, free_trades)
-
-            r.delete(key)
-            profit_or_loss = user_profit - (price_usd * available_coins)
+            price_usd = float(position[PRICES_IN.lower()])
+            available_coins = float(position["coins"])
+            sold = gamecore.sell(r, chat_id, user_id, symbol, available_coins, sale_price_usd,
+                                 buy_price=price_usd, available_coins=available_coins,
+                                 free_trades=free_trades)
+            if "error" in sold:
+                return await bot.send_message(chat_id=message.chat.id, text='Sorry, could not sell ' + symbol + ' so we have stopped panic sale.')
+            sale_usd, fee, user_profit = sold["sale_usd"], sold["fee"], sold["proceeds"]
+            new_balance, trades_count = sold["new_balance"], sold["trades"]
+            profit_or_loss = sold["profit_or_loss"]
             if profit_or_loss > 0:
                 profit_or_loss_md = md.text('Profit ' + PRICES_IN + ':', '🚀', md.text(str(round_sense(profit_or_loss))))
             else:
@@ -1275,14 +1077,11 @@ async def set_dump_point(message: types.Message, regexp_command, state: FSMConte
             if sale_price_usd == 0:
                 await message.reply("Sorry the API did not return a price for " + symbol + " try again in a minute.")
             else:
-                js = r.get("At_" + chat_id + "_" + symbol + "_" + user_id).decode('utf-8')
-                if js is not None:
-                    js = json.loads(js)
-                    price_usd = js[PRICES_IN.lower()]
-                    available_coins = js["coins"]
-                else:
-                    price_usd = 0
-                    available_coins = 0
+                position = gamecore.get_position(r, chat_id, symbol, user_id)
+                if position is None:
+                    return await message.reply(f"You don't hold any {symbol.upper()}. Check /bag")
+                price_usd = position[PRICES_IN.lower()]
+                available_coins = position["coins"]
                 chat_member = await bot.get_chat_member(message.chat.id, message.from_user.id)
                 name = chat_member.user.mention
                 await SaleFormPercentage.coins.set()
@@ -1318,55 +1117,33 @@ async def process_percentage_coin_invalid(message: types.Message):
 async def process_sell_percentage(message: types.Message, state: FSMContext):
     try:
         async with state.proxy() as data:
-            selected_percentage = str(message.text)
             markup = types.ReplyKeyboardRemove()
-            if selected_percentage == "100%":
-                coins = float(data['available_coins'])
-            elif selected_percentage == "75%":
-                coins = float(data['available_coins']) * 0.75
-            elif selected_percentage == "50%":
-                coins = float(data['available_coins']) * 0.5
-            elif selected_percentage == "25%":
-                coins = float(data['available_coins']) * 0.25
-            elif selected_percentage.lower() == "cancel":
+            coins = gamecore.amount_from_choice(message.text, data['available_coins'])
+            if coins is None:
                 await state.finish()
                 return await message.reply("Cancelled.", reply_markup=markup)
-            else:
-                coins = float(message.text)
             if coins <= 0:
                 await state.finish()
                 return await message.reply("Coin error, <= 0.")
 
             symbol = data['coin']
             sale_price_usd = float(data['sale_price_usd'])
-            available_coins = float(data['available_coins'])
             chat_id = str(message.chat.id)
             user_id = str(message.from_user.id)
-            if coins <= 0 or available_coins == 0 or sale_price_usd == 0:
-                return await message.reply("Total Coins, Available Coins and Price has gotta be a more than 0.\n Try again (digits only)")
-
-            if available_coins < coins:
+            # available_coins=None: check against what is held now, not when /dump was typed
+            sold = gamecore.sell(r, chat_id, user_id, symbol, coins, sale_price_usd,
+                                 buy_price=float(data["price_usd"]))
+            if sold.get("error") == "more_than_available":
                 return await message.reply("Total Coins is more than Available Coins\nTry again (digits only)")
-
-            sale_usd = coins * sale_price_usd
-            fee = sale_usd * FEE
-            user_profit = sale_usd - fee
-            new_balance, trades_count = user_spent_usd(chat_id, user_id, -1 * user_profit, symbol)
-            remaining_balance = available_coins - coins
-            if remaining_balance == 0:
-                r.delete("At_" + chat_id + "_" + symbol + "_" + user_id)
-            else:
-                value = r.get("At_" + chat_id + "_" + symbol + "_" + user_id)
-                if value is not None:
-                    value = value.decode('utf-8')
-                    js_set = json.loads(value)
-                    js_set["coins"] = remaining_balance
-                    r.set("At_" + chat_id + "_" + symbol + "_" + user_id, json.dumps(js_set))
-                else:
-                    return await message.reply("Total Coins For this coin is missing now...\nTry again (digits only)")
-
-            
-            profit_or_loss = user_profit - (data["price_usd"] * coins)
+            if sold.get("error") == "position_missing":
+                await state.finish()
+                return await message.reply("Total Coins For this coin is missing now...", reply_markup=markup)
+            if "error" in sold:
+                return await message.reply("Total Coins, Available Coins and Price has gotta be a more than 0.\n Try again (digits only)")
+            sale_usd, fee, user_profit = sold["sale_usd"], sold["fee"], sold["proceeds"]
+            new_balance, trades_count = sold["new_balance"], sold["trades"]
+            remaining_balance = sold["remaining_coins"]
+            profit_or_loss = sold["profit_or_loss"]
             if profit_or_loss > 0:
                 profit_or_loss_md = md.text('Profit ' + PRICES_IN + ':', '🚀', md.text(str(round_sense(profit_or_loss))))
             else:
@@ -1405,27 +1182,8 @@ async def process_sell_percentage(message: types.Message, state: FSMContext):
 
 
 def update_parking(chat_id, amount):
-    if amount != 0:
-        value = r.get("Free-Parking-" + chat_id)
-        if value is not None:
-            value = value.decode('utf-8')
-            js_set = json.loads(value)
-            free_parking = js_set["usd"] + amount
-            js_set["usd"] = free_parking
-            r.set("Free-Parking-" + chat_id, json.dumps(js_set))
-            return free_parking
-        else:
-            js_set = {"usd": amount}
-            r.set("Free-Parking-" + chat_id, json.dumps(js_set))
-            return amount
-    return None
-
+    return gamecore.update_parking(r, chat_id, amount)
 
 def get_parking(chat_id):
-    value = r.get("Free-Parking-" + chat_id)
-    if value is not None:
-        value = value.decode('utf-8')
-        js_set = json.loads(value)
-        free_parking = js_set["usd"]
-        return free_parking
-    return 0
+    return gamecore.get_parking(r, chat_id)
+
