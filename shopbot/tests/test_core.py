@@ -105,3 +105,18 @@ class Commands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepeatTest(unittest.TestCase):
+    def test_split(self):
+        self.assertEqual(core.split_repeat("bins out every tuesday"), ("bins out", "every tuesday"))
+        self.assertEqual(core.split_repeat("water plants weekly"), ("water plants", "weekly"))
+        self.assertEqual(core.split_repeat("fix the gate"), ("fix the gate", None))
+
+    def test_next_due(self):
+        import datetime
+        wed = datetime.date(2026, 12, 23)
+        self.assertEqual(core.next_due("every tuesday", wed), datetime.date(2026, 12, 29))
+        self.assertEqual(core.next_due("monthly", wed), datetime.date(2027, 1, 23))
+        self.assertEqual(core.next_due("fortnightly", wed), datetime.date(2027, 1, 6))
+        self.assertEqual(core.next_due("every mon, thu", wed), datetime.date(2026, 12, 24))

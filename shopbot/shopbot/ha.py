@@ -36,8 +36,13 @@ class HomeAssistantTodo:
         data = await self._call("get_items", {"status": ["needs_action", "completed"]}, response=True)
         return data["service_response"][self.entity_id]["items"]
 
-    async def add(self, summary):
-        await self._call("add_item", {"item": summary})
+    async def add(self, summary, description=None, due_date=None):
+        data = {"item": summary}
+        if description:
+            data["description"] = description
+        if due_date:
+            data["due_date"] = due_date
+        await self._call("add_item", data)
 
     async def complete(self, uid):
         await self._call("update_item", {"item": uid, "status": "completed"})

@@ -1,4 +1,5 @@
 """Telegram commands for the shopping list (aiogram 3)."""
+import datetime
 import html
 import logging
 
@@ -26,6 +27,7 @@ HELP = (
     "/id  show this chat's id\n\n"
     "📝 James's jobs (the James list on the kitchen tablet)\n"
     "/job fix the gate, bins  add jobs for James\n"
+    "/job bins out every tuesday  a repeating job (daily, weekly, fortnightly, monthly, every 3 days…)\n"
     "/jobs  see them and tap off what's done"
 )
 # Telegram only treats /letters as commands, so /+ and /- are matched as text.
@@ -189,6 +191,14 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
         text = command.args or ""
         if not core.parse_items(text):
             return await message.reply("Add what? e.g. /job fix the gate, take the bins out")
+        summary, rule = core.split_repeat(text)
+        if rule:
+            # one repeating job; Home Assistant brings it back each time it's ticked off
+            today = datetime.date.today()
+            # first time: today for "daily/weekly…", the next named day (today included) for "every tuesday"
+            due = core.next_due(rule, today - datetime.timedelta(days=1)) if core.names_a_day(rule) else today
+            await jobs.add(summary, description="Repeat: " + rule, due_date=due.isoformat())
+            return await message.reply(f"📝 For James: {summary} 🔁 {rule}, next {due:%a %-d %b}.")
         added, already = await core.add_items(jobs, text)
         parts = []
         if added:
