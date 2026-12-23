@@ -3,7 +3,7 @@ import html
 import logging
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
@@ -23,7 +23,10 @@ HELP = (
     "/import  paste a list, one item per line\n"
     "/fav  your usual items to tap onto the list (⏰ = due again)\n"
     "Type @shop_pig_bot then a few letters anywhere for suggestions\n"
-    "/id  show this chat's id"
+    "/id  show this chat's id\n\n"
+    "📝 James's jobs (the James list on the kitchen tablet)\n"
+    "/job fix the gate, bins  add jobs for James\n"
+    "/jobs  see them and tap off what's done"
 )
 # Telegram only treats /letters as commands, so /+ and /- are matched as text.
 ADD = r"(?s)^/(?:\+|import\b)(?:@\S+)?\s*(.*)$"
@@ -34,6 +37,10 @@ DUE = "⏰ "
 
 
 class Shop(StatesGroup):
+    ticking = State()
+
+
+class Jobs(StatesGroup):
     ticking = State()
 
 
@@ -53,7 +60,7 @@ def _name_keyboard(names):
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, selective=True)
 
 
-def make_router(ha, allowed_chat_ids, history):
+def make_router(ha, allowed_chat_ids, history, jobs=None):
     """`allowed_chat_ids`: set of ints. Anyone can find the bot on Telegram, so only
     these chats can see or change the list. /id works everywhere, for setting this up."""
     public = Router(name="public")
@@ -173,6 +180,49 @@ def make_router(ha, allowed_chat_ids, history):
             await state.clear()
             return await message.reply("Got everything 🎉", reply_markup=ReplyKeyboardRemove())
         await message.reply("✓ " + message.text.strip(), reply_markup=_keyboard(left))
+
+    # ---- James's jobs: a second Home Assistant list (todo.james) ----
+    @router.message(Command("job"))
+    async def job_add(message: Message, command: CommandObject):
+        if jobs is None:
+            return await message.reply("James's list isn't set up (JOBS_ENTITY).")
+        text = command.args or ""
+        if not core.parse_items(text):
+            return await message.reply("Add what? e.g. /job fix the gate, take the bins out")
+        added, already = await core.add_items(jobs, text)
+        parts = []
+        if added:
+            parts.append("📝 For James: " + ", ".join(added))
+        if already:
+            parts.append("already on his list: " + ", ".join(already))
+        await message.reply(". ".join(parts) + ".")
+
+    @router.message(Command("jobs"))
+    async def job_list(message: Message, state: FSMContext):
+        if jobs is None:
+            return await message.reply("James's list isn't set up (JOBS_ENTITY).")
+        items = await jobs.items()
+        if not items:
+            return await message.reply("📝 James has no jobs. Add one with /job fix the gate")
+        await state.set_state(Jobs.ticking)
+        await message.reply(core.format_list(items, "📝 <b>James's jobs</b>") + "\nTap what's done:",
+                            parse_mode="HTML", reply_markup=_keyboard(items))
+
+    @router.message(StateFilter(Jobs.ticking), F.text.in_({DONE, "cancel", "Cancel"}))
+    async def job_done(message: Message, state: FSMContext):
+        await state.clear()
+        left = await jobs.items()
+        await message.reply("Ok." + (" Still to do: " + ", ".join(i["summary"] for i in left) if left else " All done 🎉"),
+                            reply_markup=ReplyKeyboardRemove())
+
+    @router.message(StateFilter(Jobs.ticking), F.text, ~F.text.startswith("/"))
+    async def job_tap(message: Message, state: FSMContext):
+        found, left = await core.tick(jobs, message.text)
+        text = ("✓ " if found else "Already done: ") + message.text.strip()
+        if not left:
+            await state.clear()
+            return await message.reply(text + ". All done 🎉", reply_markup=ReplyKeyboardRemove())
+        await message.reply(text, reply_markup=_keyboard(left))
 
     @router.message(Command("fav", "usual", "suggest"))
     async def fav(message: Message, state: FSMContext):
