@@ -6,6 +6,7 @@
     add(summary)
     complete(uid)      mark bought (HA keeps it under "completed")
 """
+import datetime
 import html
 import re
 
@@ -92,3 +93,42 @@ def format_list(items, title="🛒 <b>Pickup</b>", empty="🛒 Nothing to pick u
         return empty
     lines = [f"{n:>2}. {html.escape(i['summary'])}" for n, i in enumerate(items, 1)]
     return title + "\n<pre>" + "\n".join(lines) + "</pre>"
+
+
+# ---- repeating jobs ("bins out every tuesday") ----
+_DAYS = [("mon", "monday"), ("tue", "tues", "tuesday"), ("wed", "weds", "wednesday"),
+         ("thu", "thur", "thurs", "thursday"), ("fri", "friday"), ("sat", "saturday"), ("sun", "sunday")]
+_REPEAT = re.compile(r"\s+((?:every|each)\s+.+|daily|weekly|fortnightly|monthly)\s*$", re.I)
+
+
+def split_repeat(text):
+    """'bins out every tuesday' -> ('bins out', 'every tuesday'); no rule -> (text, None)."""
+    m = _REPEAT.search(text.strip())
+    if not m:
+        return text.strip(), None
+    return text.strip()[:m.start()].strip(), m.group(1).strip().lower()
+
+
+def names_a_day(rule):
+    return any(re.search(r"\b%s\b" % n, rule.lower()) for names in _DAYS for n in names)
+
+
+def next_due(rule, today):
+    """Same rules as Home Assistant's recurring_jobs package."""
+    r = rule.lower().replace("fortnightly", "every 2 weeks").replace("every other week", "every 2 weeks")
+    num = int((re.findall(r"every\s+(\d+)", r) or ["1"])[0])
+    wanted = [i for i, names in enumerate(_DAYS)
+              if any(re.search(r"\b%s\b" % n, r) for n in names)]
+    if wanted:
+        for i in range(1, 8):
+            d = today + datetime.timedelta(days=i)
+            if d.weekday() in wanted:
+                return d
+    if "month" in r:
+        d = today
+        for _ in range(num):
+            d = (d.replace(day=1) + datetime.timedelta(days=32)).replace(day=1)
+        return d.replace(day=min(today.day, 28))
+    if "week" in r:
+        return today + datetime.timedelta(weeks=num)
+    return today + datetime.timedelta(days=num)
