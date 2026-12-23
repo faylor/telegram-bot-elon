@@ -87,8 +87,8 @@ async def clear(ha):
     return [i["summary"] for i in items]
 
 
-def format_list(items):
+def format_list(items, title="🛒 <b>Pickup</b>", empty="🛒 Nothing to pick up. Add things with /+ milk, eggs"):
     if not items:
-        return "🛒 Nothing to pick up. Add things with /+ milk, eggs"
+        return empty
     lines = [f"{n:>2}. {html.escape(i['summary'])}" for n, i in enumerate(items, 1)]
-    return "🛒 <b>Pickup</b>\n<pre>" + "\n".join(lines) + "</pre>"
+    return title + "\n<pre>" + "\n".join(lines) + "</pre>"

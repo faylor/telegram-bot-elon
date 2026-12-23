@@ -4,6 +4,7 @@
   HA_URL             Home Assistant's address, e.g. http://192.168.50.192 (HA OS VM, port 80)
   HA_TOKEN           Home Assistant long-lived access token
   ALLOWED_CHAT_IDS   comma-separated chat ids that may use the list (send /id to find one)
+  JOBS_ENTITY        second list for /job and /jobs (default todo.james; empty to turn off)
   TODO_ENTITY        optional, default todo.shopping_list
   HISTORY_FILE       optional, default /data/history.json (mount /data as a volume)
 
@@ -48,12 +49,16 @@ async def main():
         logging.error("%s (the bot will keep trying on each command)", e)
     bot = Bot(token)
     dp = Dispatcher()
-    dp.include_router(make_router(ha, allowed, history))
+    jobs_entity = os.environ.get("JOBS_ENTITY", "todo.james").strip()
+    jobs = HomeAssistantTodo(ha_url, ha_token, jobs_entity) if jobs_entity else None
+    dp.include_router(make_router(ha, allowed, history, jobs))
     try:
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot)
     finally:
         await ha.close()
+        if jobs is not None:
+            await jobs.close()
         await bot.session.close()
 
 
