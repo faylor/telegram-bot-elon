@@ -24,6 +24,7 @@ HELP = (
     "/import  paste a list, one item per line\n"
     "/fav  your usual items to tap onto the list (⏰ = due again)\n"
     "Type @shop_pig_bot then a few letters anywhere for suggestions\n"
+    "/say dinner's ready  say it out loud in the kitchen\n"
     "/id  show this chat's id\n\n"
     "📝 James's jobs (the James list on the kitchen tablet)\n"
     "/job fix the gate, bins  add jobs for James\n"
@@ -182,6 +183,15 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             await state.clear()
             return await message.reply("Got everything 🎉", reply_markup=ReplyKeyboardRemove())
         await message.reply("✓ " + message.text.strip(), reply_markup=_keyboard(left))
+
+    # ---- /say: speak a message in the kitchen ----
+    @router.message(Command("say", ignore_case=True))
+    async def say(message: Message, command: CommandObject):
+        text = " ".join((command.args or "").split())[:200]
+        if not text:
+            return await message.reply("Say what? e.g. /say dinner's ready")
+        await ha.call("script", "announce", {"message": text})
+        await message.reply("📢 Said it in the kitchen.")
 
     # ---- James's jobs: a second Home Assistant list (todo.james) ----
     @router.message(Command("job", ignore_case=True))
