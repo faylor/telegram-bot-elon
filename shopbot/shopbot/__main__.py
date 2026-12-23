@@ -16,6 +16,7 @@ import os
 import sys
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from .bot import make_router
 from .history import History
@@ -54,6 +55,11 @@ async def main():
     dp.include_router(make_router(ha, allowed, history, jobs))
     try:
         await bot.delete_webhook(drop_pending_updates=False)
+        # the "/" menu in Telegram, so nobody has to remember or type the commands
+        await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in [
+            ("pickup", "Show the shopping list"), ("shop", "Tap items off in the shop"),
+            ("fav", "Add your usual items"), ("jobs", "James's jobs"), ("job", "Add a job for James"),
+            ("help", "All commands")]])
         await dp.start_polling(bot)
     finally:
         await ha.close()

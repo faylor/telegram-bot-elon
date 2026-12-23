@@ -96,16 +96,16 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             for i, name in enumerate(names)]
         await query.answer(results, cache_time=0, is_personal=True)
 
-    @public.message(Command("id"))
+    @public.message(Command("id", ignore_case=True))
     async def chat_id(message: Message):
         await message.reply(f"This chat's id is {message.chat.id}")
 
     @router.message(CommandStart())
-    @router.message(Command("help"))
+    @router.message(Command("help", ignore_case=True))
     async def help_(message: Message):
         await message.reply(HELP)
 
-    @router.message(Command("pickup", "list"))
+    @router.message(Command("pickup", "list", ignore_case=True))
     async def pickup(message: Message):
         await message.answer(core.format_list(await ha.items()), parse_mode="HTML")
 
@@ -137,7 +137,7 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             parts.append("not on the list (or matches more than one): " + ", ".join(missing))
         await message.reply(". ".join(parts) + ".")
 
-    @router.message(Command("clearlist"))
+    @router.message(Command("clearlist", ignore_case=True))
     async def clear(message: Message):
         cleared = await core.clear(ha)
         if not cleared:
@@ -145,7 +145,7 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
         await message.reply(f"Ticked off {len(cleared)} items (still under Completed in Home Assistant):\n"
                             + ", ".join(cleared))
 
-    @router.message(Command("shop"))
+    @router.message(Command("shop", ignore_case=True))
     async def shop(message: Message, state: FSMContext):
         items = await ha.items()
         if not items:
@@ -182,7 +182,7 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
         await message.reply("✓ " + message.text.strip(), reply_markup=_keyboard(left))
 
     # ---- James's jobs: a second Home Assistant list (todo.james) ----
-    @router.message(Command("job"))
+    @router.message(Command("job", ignore_case=True))
     async def job_add(message: Message, command: CommandObject):
         if jobs is None:
             return await message.reply("James's list isn't set up (JOBS_ENTITY).")
@@ -197,7 +197,7 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             parts.append("already on his list: " + ", ".join(already))
         await message.reply(". ".join(parts) + ".")
 
-    @router.message(Command("jobs"))
+    @router.message(Command("jobs", ignore_case=True))
     async def job_list(message: Message, state: FSMContext):
         if jobs is None:
             return await message.reply("James's list isn't set up (JOBS_ENTITY).")
@@ -224,7 +224,7 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             return await message.reply(text + ". All done 🎉", reply_markup=ReplyKeyboardRemove())
         await message.reply(text, reply_markup=_keyboard(left))
 
-    @router.message(Command("fav", "usual", "suggest"))
+    @router.message(Command("fav", "usual", "suggest", ignore_case=True))
     async def fav(message: Message, state: FSMContext):
         names = await fav_names()
         if not names:
@@ -248,6 +248,11 @@ def make_router(ha, allowed_chat_ids, history, jobs=None):
             await state.clear()
             return await message.reply(text, reply_markup=ReplyKeyboardRemove())
         await message.reply(text, reply_markup=_name_keyboard(names))
+
+    # anything else that looks like one of our commands: say so instead of staying silent
+    @router.message(F.text.regexp(r"^/[A-Za-z]\w*(?:@shop_pig_bot)?(?:\s|$)"))
+    async def unknown(message: Message):
+        await message.reply("I don't know that one. Try /help")
 
     @router.error()
     async def on_error(event):
