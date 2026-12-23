@@ -27,6 +27,17 @@ class HomeAssistantTodo:
         except aiohttp.ClientError as e:
             raise HAError(f"Can't reach Home Assistant at {self.base}: {e}") from e
 
+    async def call(self, domain, service, data):
+        """Any Home Assistant action, e.g. call("script", "announce", {"message": "hi"})."""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(headers=self.headers, timeout=self.timeout)
+        try:
+            async with self._session.post(f"{self.base}/api/services/{domain}/{service}", json=data) as resp:
+                if resp.status >= 400:
+                    raise HAError(f"Home Assistant {domain}.{service}: {resp.status} {(await resp.text())[:200]}")
+        except aiohttp.ClientError as e:
+            raise HAError(f"Can't reach Home Assistant at {self.base}: {e}") from e
+
     async def items(self):
         data = await self._call("get_items", {"status": "needs_action"}, response=True)
         return data["service_response"][self.entity_id]["items"]

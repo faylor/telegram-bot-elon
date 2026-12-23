@@ -59,7 +59,7 @@ async def main():
         await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in [
             ("pickup", "Show the shopping list"), ("shop", "Tap items off in the shop"),
             ("fav", "Add your usual items"), ("jobs", "James's jobs"), ("job", "Add a job for James"),
-            ("help", "All commands")]])
+            ("say", "Say something in the kitchen"), ("help", "All commands")]])
         await dp.start_polling(bot)
     finally:
         await ha.close()
