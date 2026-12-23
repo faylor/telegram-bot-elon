@@ -159,7 +159,16 @@ def make_router(ha, allowed_chat_ids, history):
         if found:
             history.bought([message.text])
         if not found:
-            return await message.reply(f"Not on the list: {message.text}")
+            # Usually a double tap, or someone else in the group ticked it first and this
+            # person's buttons were out of date. Say so calmly and refresh their buttons.
+            done_already = any(core.norm(i["summary"]) == core.norm(message.text) and i.get("status") == "completed"
+                               for i in await ha.all_items())
+            text = (f"Already ticked: {message.text.strip()}" if done_already
+                    else f"Not on the list: {message.text.strip()}")
+            if not left:
+                await state.clear()
+                return await message.reply(text + ". Got everything 🎉", reply_markup=ReplyKeyboardRemove())
+            return await message.reply(text, reply_markup=_keyboard(left))
         if not left:
             await state.clear()
             return await message.reply("Got everything 🎉", reply_markup=ReplyKeyboardRemove())
