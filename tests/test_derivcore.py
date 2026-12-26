@@ -228,3 +228,19 @@ class ParseOptionArgs(unittest.TestCase):
             self.p("30d")
         with self.assertRaises(ValueError):
             self.p("100 200 300")
+
+
+class OptionValue(unittest.TestCase):
+    def test_open_put_counts_its_time_value(self):
+        r = FakeRedis()
+        g.get_user_bag_score(r, CHAT, AL)
+        c = d.open_option(r, CHAT, AL, "put", "btc", 100.0, 95.0, 3, 100, 0.8, now=0)
+        spot = lambda coin: 100.0
+        # out of the money: payout-if-expired-now is 0, but it's worth ~ the fair premium
+        self.assertEqual(d.value(r, CHAT, AL, spot), 0)
+        fair = d.value(r, CHAT, AL, spot, vol_fn=lambda coin: 0.8, now=1)
+        self.assertAlmostEqual(fair, 100 / d.HOUSE_EDGE, delta=0.5)
+        # at expiry it's just the payout
+        self.assertEqual(d.value(r, CHAT, AL, spot, vol_fn=lambda coin: 0.8, now=3 * DAY), 0)
+        self.assertAlmostEqual(d.value(r, CHAT, AL, lambda coin: 90.0, vol_fn=lambda coin: 0.8, now=3 * DAY),
+                               5 * c["qty"])

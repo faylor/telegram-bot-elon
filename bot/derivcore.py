@@ -354,15 +354,26 @@ def process(r, chat_id, user_id, price_fn, now):
     return events
 
 
-def value(r, chat_id, user_id, price_fn):
-    """For the ladder: options at intrinsic value, shorts at collateral + P&L,
-    reserved order cash."""
+def option_mark(contract, price, vol=None, now=None):
+    """What an open option is worth now: fair Black-Scholes value for the time left
+    (no house edge) when the coin's volatility is known, else its payout if it
+    expired now. At expiry both are the same."""
+    days_left = max(0.0, (contract["expires"] - (now or 0)) / DAY) if now else 0.0
+    if vol and days_left > 0:
+        return bs_price(contract["kind"], price, contract["strike"], days_left, vol) * contract["qty"]
+    return option_payoff(contract, price)
+
+
+def value(r, chat_id, user_id, price_fn, vol_fn=None, now=None):
+    """For the ladder and /bag: options at fair value (or payout-if-expired-now without
+    vol_fn), shorts at collateral + P&L, reserved order cash."""
     book = load(r, chat_id, user_id)
     total = 0.0
     for c in book["options"]:
         price = price_fn(c["coin"])
         if price:
-            total += option_payoff(c, price)
+            vol = vol_fn(c["coin"]) if vol_fn else None
+            total += option_mark(c, price, vol, now)
     for s in book["shorts"]:
         price = price_fn(s["coin"])
         total += max(0.0, s["collateral"] + (short_pnl(s, price) if price else 0))
