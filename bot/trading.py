@@ -47,8 +47,14 @@ def daily_closes(coin, days=31):
 
 
 def _vol(coin):
+    """30-day annualised volatility, cached for an hour (ladder and /bag value options with it)."""
+    cached = r.get(f"vol_{coin}")
+    if cached is not None:
+        return float(cached)
     try:
-        return d.annual_vol(daily_closes(coin))
+        vol = d.annual_vol(daily_closes(coin))
+        r.set(f"vol_{coin}", vol, ex=3600)
+        return vol
     except Exception as e:
         logging.info("vol fallback for %s: %s", coin, e)
         return d.annual_vol([])
@@ -445,10 +451,11 @@ async def _positions_view(chat_id, user_id):
     for c in book["options"]:
         p = prices.get(c["coin"]) or 0
         left = max(0, c["expires"] - now) / 3600
-        worth = d.option_payoff(c, p) if p else 0
+        worth = d.option_mark(c, p, await _run(_vol, c["coin"]), now) if p else 0
+        payout = d.option_payoff(c, p) if p else 0
         lines.append(f"📜 #{c['id']} {c['kind'].upper()} {c['coin'].upper()} @ {_usd(c['strike'])} "
-                     f"x{round_sense(c['qty'])} · now {_usd(p)} · worth {_usd(worth)} of {_usd(c['paid'])} "
-                     f"· {left:.0f}h left")
+                     f"x{round_sense(c['qty'])} · now {_usd(p)} · worth {_usd(worth)} (paid {_usd(c['paid'])}, "
+                     f"pays {_usd(payout)} if it ended now) · {left:.0f}h left")
     for sh in book["shorts"]:
         p = prices.get(sh["coin"]) or 0
         pnl = d.short_pnl(sh, p) if p else 0

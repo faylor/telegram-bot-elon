@@ -25,7 +25,13 @@ Settings (env vars, all optional):
     OPENAI: OpenAI (default model gpt-4o-mini)
   Also uses WALLET_GAME_CHAT_ID.
 
-Commands: /robot (status), /robotgo (make it decide now).
+Levels (/robotlevel, per chat; ROBOT_LEVEL sets the starting one, default 2):
+  1 Rookie  the strategy above
+  2 Pro     trend + RSI entries, 2 positions, half off at +8%, trailing stop,
+            cash when BTC trends down (rules in robotcore.py)
+  3 Shark   Pro with 3 positions, tighter stops, shorts and puts
+
+Commands: /robot (status), /robotgo (make it decide now), /robotlevel.
 """
 import asyncio
 import json
@@ -45,6 +51,8 @@ from .virtualwallet import (get_user_bag_score, is_account_locked,
 from . import gamecore
 from . import derivcore
 from .trading import _vol, _price
+from . import robotcore as rc
+from . import chartcore
 import datetime
 import html
 import random
@@ -64,6 +72,9 @@ PUT_CHANCE = float(os.environ.get("ROBOT_PUT_CHANCE", "0.5"))
 PUT_CASH_SHARE = 0.10
 RECAP_HOUR = int(os.environ.get("ROBOT_RECAP_HOUR", "18"))   # Europe/London
 LONDON = ZoneInfo("Europe/London")
+
+START_LEVEL = int(os.environ.get("ROBOT_LEVEL", str(rc.DEFAULT_LEVEL)))
+MAJORS = ["btc", "eth", "sol", "bnb", "xrp", "ada", "doge", "avax", "link", "dot", "sui", "ltc"]
 
 STATE_KEY = "{chat_id}_robot_state"
 STABLES = {"usdt", "usdc", "busd", "dai", "tusd", "fdusd", "usdd", "usde", "pyusd",
@@ -166,14 +177,14 @@ def _parse_pick(text, candidates):
 
 # ---------- trading (same bookkeeping as /grab and /dump) ----------
 
-async def _buy(chat_id, user_id, symbol, price, line):
+async def _buy(chat_id, user_id, symbol, price, line, spend=None, exits=None):
     _, usd, trades = get_user_bag_score(chat_id, user_id)
     if usd is None or usd <= 1:
         return None
     if trades >= MAX_TRADES:
         await bot.send_message(chat_id, f"{ROBOT_NAME}: out of trades. Even robots have limits. 😤")
         return None
-    spend = float(usd)
+    spend = min(float(usd), spend) if spend else float(usd)
     bought = gamecore.buy(r, chat_id, user_id, symbol, spend, price)
     if bought is None:
         return None
@@ -183,8 +194,8 @@ async def _buy(chat_id, user_id, symbol, price, line):
     r.set(_holding_key(chat_id, symbol, user_id), json.dumps(position))
     text = (f"{ROBOT_NAME} grabbed <b>{symbol.upper()}</b> @ {round_sense(price)} {PRICES_IN}\n"
             f"Spent {round_sense(spend)} {PRICES_IN} · trades used {trades_count}\n"
-            f"<i>{line}</i>\n"
-            f"Selling at +{TAKE_PROFIT:g}% or -{STOP_LOSS:g}%. Catch me if you can.")
+            f"<i>{html.escape(line)}</i>\n"
+            + (exits or f"Selling at +{TAKE_PROFIT:g}% or -{STOP_LOSS:g}%. Catch me if you can."))
     await bot.send_message(chat_id, text, parse_mode="HTML")
     return True
 
@@ -201,7 +212,9 @@ async def _sell(chat_id, user_id, symbol, coins, buy_price, price, reason):
     pct = (price / buy_price - 1) * 100 if buy_price else 0
     mood = {"profit": "🚀 Too easy, meatbags.",
             "stop": "🔻 Tactical retreat. I meant to do that.",
-            "time": "⏰ Got bored. Moving on."}.get(reason, "")
+            "time": "⏰ Got bored. Moving on.",
+            "half": "💰 Banking half. The rest rides with a trailing stop.",
+            "trail": "🪂 Trailing stop. Profits locked, humans."}.get(reason, "")
     text = (f"{ROBOT_NAME} dumped <b>{symbol.upper()}</b> @ {round_sense(price)} {PRICES_IN} "
             f"({pct:+.1f}%)\n"
             f"{'Profit' if pnl >= 0 else 'Loss'}: {round_sense(pnl)} {PRICES_IN} · "
@@ -225,6 +238,10 @@ async def robot_step(chat_id, force_pick=False):
             _save_state(chat_id, state)
         return
     state["whined_lock"] = False
+
+    level = int(state.get("level", START_LEVEL))
+    if level != 1:
+        return await _pro_step(chat_id, user_id, state, rc.level_cfg(level), force_pick)
 
     holding = _current_holding(chat_id, user_id)
     now = time.time()
@@ -269,11 +286,186 @@ async def robot_step(chat_id, force_pick=False):
         _save_state(chat_id, state)
 
 
-async def _maybe_put(chat_id, user_id, candidates, picked):
+# ---------- levels 2 and 3 ----------
+
+def _candles(coin):
+    """1h candles with indicators, or None if Binance can't price it."""
+    try:
+        return rc.assess(chartcore.indicators(chartcore.fetch(coin, "usdt", "1h", 120)))
+    except Exception as e:
+        logging.info("MoonBot: no candles for %s: %s", coin, e)
+        return None
+
+
+def _universe(movers=15, losers=False):
+    """Majors plus the day's top movers among the top 150 coins (gainers, or losers for shorts)."""
+    url = "https://api.coingecko.com/api/v3/coins/markets"
+    params = {"vs_currency": "usd", "order": "market_cap_desc", "per_page": 150, "page": 1,
+              "price_change_percentage": "24h"}
+    try:
+        resp = requests.get(url, params=params, timeout=20)
+        resp.raise_for_status()
+        coins = [c for c in resp.json() if c.get("symbol", "").lower() not in STABLES]
+    except Exception as e:
+        logging.warning("MoonBot universe fallback to majors: %s", e)
+        coins = []
+    chg = lambda c: c.get("price_change_percentage_24h") or 0
+    coins.sort(key=chg, reverse=not losers)
+    names = {c["symbol"].lower(): c.get("name", c["symbol"]) for c in coins}
+    picked = [c["symbol"].lower() for c in coins[:movers]]
+    out = []
+    for sym in MAJORS + picked:
+        if sym not in out:
+            out.append(sym)
+    return out, names
+
+
+def _scan(losers=False):
+    universe, names = _universe(losers=losers)
+    rows = []
+    for sym in universe:
+        a = _candles(sym)
+        if a:
+            a["symbol"], a["name"] = sym, names.get(sym, sym.upper())
+            rows.append(a)
+    return rows
+
+
+def _pos_state(state, coin, buy_price, now):
+    ps = state.setdefault("pos", {}).setdefault(coin, {})
+    ps.setdefault("bought_at", now)
+    ps.setdefault("peak", buy_price)
+    ps.setdefault("half", False)
+    return ps
+
+
+async def _pro_step(chat_id, user_id, state, cfg, force_pick=False):
+    loop = asyncio.get_event_loop()
+    run = lambda fn, *a: loop.run_in_executor(None, fn, *a)
+    now = time.time()
+
+    # 1. manage longs
+    invested = 0.0
+    held = gamecore.list_positions(r, chat_id, user_id)
+    for coin, pos in held:
+        price = await run(_price, coin)
+        buy = float(pos.get(PRICES_IN.lower()) or 0)
+        coins = float(pos["coins"])
+        if not price or not buy:
+            continue
+        ps = _pos_state(state, coin, buy, now)
+        ps["peak"] = max(float(ps["peak"]), price)
+        held_h = (now - float(ps["bought_at"])) / 3600
+        act = rc.exit_action(cfg, buy, price, ps["peak"], held_h, ps["half"])
+        if act:
+            frac, reason = act
+            if await _sell(chat_id, user_id, coin, coins * frac if frac < 1 else coins, buy, price, reason):
+                if frac < 1:
+                    ps["half"] = True
+                    invested += coins * (1 - frac) * price
+                else:
+                    state["pos"].pop(coin, None)
+                state["last_trade"] = now
+                continue
+        invested += coins * price
+    for coin in list(state.get("pos", {})):
+        if coin not in {c for c, _ in held}:
+            state["pos"].pop(coin, None)       # sold some other way (panic, swap...)
+
+    # 2. Shark: manage shorts
+    book = derivcore.load(r, chat_id, user_id)
+    for sh in list(book["shorts"]):
+        a = await run(_candles, sh["coin"])
+        price = a["close"] if a else await run(_price, sh["coin"])
+        why = rc.cover_action(cfg, sh, price, bool(a and a["trend_up"]))
+        if why:
+            events = await run(derivcore.cover, r, chat_id, user_id, _price, str(sh["id"]))
+            for e in events:
+                if e["type"] == "short_closed":
+                    await bot.send_message(chat_id, f"{ROBOT_NAME} covered its <b>{sh['coin'].upper()}</b> short "
+                                           f"@ {round_sense(e['price'])}: {round_sense(e['pnl'])} {PRICES_IN} "
+                                           f"{'🦈 Smelled blood.' if e['pnl'] >= 0 else '🌊 Wrong tide.'}",
+                                           parse_mode="HTML")
+            state["last_trade"] = now
+
+    _save_state(chat_id, state)
+
+    # 3. new positions, at most once per check period unless forced
+    if not force_pick and now - float(state.get("last_scan", 0)) < cfg["check_hours"] * 3600:
+        return
+    state["last_scan"] = now
+    _save_state(chat_id, state)
+
+    btc = await run(_candles, "btc")
+    mode = rc.market_mode(btc) if btc else "bull"
+    _, cash, trades = get_user_bag_score(chat_id, user_id)
+    cash = float(cash or 0)
+    if trades >= MAX_TRADES:
+        return
+
+    if mode == "bear":
+        if state.get("mode") != "bear":
+            await bot.send_message(chat_id, f"{ROBOT_NAME}: BTC is trending down. "
+                                   + ("Time to hunt. 🦈" if cfg["shorts"] else "Sitting on cash like a sensible robot. 🧊"))
+        state["mode"] = "bear"
+        _save_state(chat_id, state)
+        if cfg["shorts"] and not book["shorts"] and cash > 50:
+            rows = await run(_scan, True)
+            scored = sorted(((rc.short_score(a), a) for a in rows if a["symbol"] != "btc"),
+                            key=lambda x: -(x[0] if x[0] is not None else -1e9))
+            scored = [(sc, a) for sc, a in scored if sc is not None]
+            if scored:
+                a = scored[0][1]
+                stake = cash * cfg["short_share"]
+                sh = derivcore.open_short(r, chat_id, user_id, a["symbol"], a["close"], stake, now=now)
+                if "error" not in sh:
+                    await bot.send_message(chat_id, f"{ROBOT_NAME} <b>shorted {a['symbol'].upper()}</b> "
+                                           f"@ {round_sense(a['close'])} with {round_sense(stake)} {PRICES_IN} "
+                                           f"(below its averages, RSI {a['rsi']:.0f}). 🦈", parse_mode="HTML")
+        return
+    if state.get("mode") == "bear":
+        await bot.send_message(chat_id, f"{ROBOT_NAME}: BTC is back above its averages. Shopping time. 🛒")
+    state["mode"] = "bull"
+    _save_state(chat_id, state)
+
+    held_coins = {c for c, _ in gamecore.list_positions(r, chat_id, user_id)}
+    spend = rc.position_size(cfg, cash, invested, len(held_coins))
+    if spend <= 0:
+        return
+    rows = await run(_scan, False)
+    scored = sorted(((rc.entry_score(a, cfg), a) for a in rows if a["symbol"] not in held_coins),
+                    key=lambda x: -(x[0] if x[0] is not None else -1e9))
+    picks = [a for sc, a in scored if sc is not None][:3]
+    if cfg["shorts"]:
+        hot = [{"symbol": a["symbol"], "name": a["name"], "change_24h": round(a["chg24"], 1),
+                "price": a["close"]} for a in rows if a["rsi"] >= cfg.get("put_rsi", 80) and a["chg24"] > 0]
+        if hot:
+            await _maybe_put(chat_id, user_id, hot, None, min_change=0)
+    if not picks:
+        return
+    candidates = [{"symbol": a["symbol"], "name": a["name"], "change_24h": round(a["chg24"], 1),
+                   "price": a["close"]} for a in picks]
+    try:
+        symbol, line = await run(_ask_moonbot, candidates)
+    except Exception as e:
+        logging.warning("MoonBot LLM pick failed, using best score: %s", e)
+        symbol = candidates[0]["symbol"]
+        line = "Clean uptrend, healthy RSI, bought the dip. Charts > vibes."
+    a = next(x for x in picks if x["symbol"] == symbol)
+    exits = (f"Uptrend, RSI {a['rsi']:.0f}. Stop -{cfg['stop']:g}%, half off at +{cfg['tp_half']:g}%, "
+             f"then a {cfg['trail']:g}% trailing stop.")
+    if await _buy(chat_id, user_id, symbol, a["close"], line, spend=spend, exits=exits):
+        _pos_state(state, symbol, a["close"], now)
+        state["last_trade"] = now
+        _save_state(chat_id, state)
+
+
+async def _maybe_put(chat_id, user_id, candidates, picked, min_change=None):
     """Sometimes buy a put on a coin that pumped too hard (not the one being bought)."""
     if derivcore.load(r, chat_id, user_id)["options"]:
         return  # one bet at a time
-    pumped = [c for c in candidates if c["symbol"] != picked and c["change_24h"] >= PUT_PUMP_PCT]
+    floor = PUT_PUMP_PCT if min_change is None else min_change
+    pumped = [c for c in candidates if c["symbol"] != picked and c["change_24h"] >= floor]
     if not pumped or random.random() > PUT_CHANCE:
         return
     c = max(pumped, key=lambda x: x["change_24h"])
@@ -306,7 +498,7 @@ async def ladder(chat_id):
             continue
         _, cash, _ = get_user_bag_score(chat_id, user_id)
         coins = get_users_live_value(chat_id, user_id)
-        deriv = derivcore.value(r, chat_id, user_id, _price)
+        deriv = derivcore.value(r, chat_id, user_id, _price, vol_fn=_vol, now=time.time())
         try:
             member = await bot.get_chat_member(chat_id, user_id)
             name = member.user.first_name or "?"
@@ -382,19 +574,24 @@ async def robot_status(message: types.Message):
         user_id = await robot_id()
         _, usd, trades = get_user_bag_score(chat_id, user_id)
         live = get_users_live_value(chat_id, user_id)
-        holding = _current_holding(chat_id, user_id)
-        lines = [f"<b>{ROBOT_NAME}</b>",
-                 f"Strategy: buys a top-5 24h gainer, sells at +{TAKE_PROFIT:g}% / -{STOP_LOSS:g}% "
-                 f"or after {MAX_HOLD_HOURS:g}h. New pick every {INTERVAL_HOURS:g}h when empty-handed.",
+        level = int(_state(chat_id).get("level", START_LEVEL))
+        cfg = rc.level_cfg(level)
+        deriv = derivcore.value(r, chat_id, user_id, _price, vol_fn=_vol, now=time.time())
+        lines = [f"<b>{ROBOT_NAME}</b> · level {level} <b>{cfg['name']}</b> (/robotlevel to change)",
+                 f"Strategy: {cfg['blurb']}.",
                  f"Bag: {round_sense(usd)} {PRICES_IN} cash + {round_sense(live)} in coins "
-                 f"= <b>{round_sense(float(usd) + float(live))}</b> · trades {trades}"]
-        if holding:
-            symbol, coins, buy_price = holding
+                 + (f" + {round_sense(deriv)} in options/shorts" if deriv else "")
+                 + f" = <b>{round_sense(float(usd) + float(live) + deriv)}</b> · trades {trades}"]
+        held = gamecore.list_positions(r, chat_id, user_id)
+        for symbol, pos in held:
+            buy_price = float(pos.get(PRICES_IN.lower()) or 0)
             price = get_bn_price(symbol, PRICES_IN)
             if price and buy_price:
                 lines.append(f"Holding {symbol.upper()} from {round_sense(buy_price)} → "
                              f"{round_sense(float(price))} ({(float(price) / buy_price - 1) * 100:+.1f}%)")
-        else:
+        for sh in derivcore.load(r, chat_id, user_id)["shorts"]:
+            lines.append(f"🦈 Short {sh['coin'].upper()} from {round_sense(sh['entry'])}")
+        if not held:
             lines.append("Holding nothing. Plotting. 🧠")
         for c in derivcore.load(r, chat_id, user_id)["options"]:
             hours = max(0, c["expires"] - time.time()) / 3600
@@ -407,6 +604,44 @@ async def robot_status(message: types.Message):
     except Exception as e:
         logging.error("MoonBot status failed: " + str(e))
         await message.reply("MoonBot is rebooting. Beep.")
+
+
+@dp.message_handler(commands=['robotlevel', 'level'])
+async def robot_level(message: types.Message):
+    chat_id = str(message.chat.id)
+    state = _state(chat_id)
+    current = int(state.get("level", START_LEVEL))
+    arg = message.get_args().strip()
+    if arg not in {str(k) for k in rc.LEVELS}:
+        rows = [f"{'👉 ' if k == current else ''}{k} · <b>{v['name']}</b>: {v['blurb']}" for k, v in rc.LEVELS.items()]
+        kb = types.InlineKeyboardMarkup(row_width=3)
+        kb.add(*[types.InlineKeyboardButton(("✅ " if k == current else "") + f"{k} {v['name']}",
+                                            callback_data=f"lvl|{k}") for k, v in rc.LEVELS.items()])
+        return await message.reply("🤖 MoonBot levels\n" + "\n".join(rows), parse_mode="HTML", reply_markup=kb)
+    await _set_level(chat_id, int(arg), message.from_user.first_name)
+
+
+async def _set_level(chat_id, level, who):
+    state = _state(chat_id)
+    state["level"] = level
+    state["last_scan"] = 0           # look for trades on the next check
+    _save_state(chat_id, state)
+    cfg = rc.level_cfg(level)
+    taunt = {1: "Fine. Training wheels on. 🍼", 2: "Pro mode. Charts open, emotions off. 📈",
+             3: "SHARK MODE. Nobody's bag is safe. 🦈"}[level]
+    await bot.send_message(chat_id, f"{ROBOT_NAME} is now level {level} <b>{cfg['name']}</b> "
+                                    f"(set by {html.escape(who or 'someone')}). {taunt}", parse_mode="HTML")
+
+
+@dp.callback_query_handler(lambda c: c.data and c.data.startswith("lvl|"))
+async def robot_level_button(call: types.CallbackQuery):
+    level = int(call.data.split("|")[1])
+    await call.answer(f"Level {level}")
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    await _set_level(str(call.message.chat.id), level, call.from_user.first_name)
 
 
 @dp.message_handler(commands=['recap'])

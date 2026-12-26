@@ -29,6 +29,7 @@ from .prices import get_ath_ranks, get_price, get_simple_price_gecko, get_simple
 from .user import get_user_price_config, get_user_prizes, delete_card, clear_users_cards, clear_cards, setup_cards
 from . import gamecore
 from . import derivcore
+from .trading import _vol  # cached coin volatility, to value open options
 
 
 
@@ -718,7 +719,7 @@ async def send_user_balance(message: types.Message, regexp_command):
         _, usd, trades = get_user_bag_score(chat_id, str(message.from_user.id))
         # options (intrinsic), shorts and cash reserved for orders, as on the /ladder
         deriv = derivcore.value(r, chat_id, str(message.from_user.id),
-                                lambda c: float(get_bn_price(c, PRICES_IN) or 0))
+                                lambda c: float(get_bn_price(c, PRICES_IN) or 0), vol_fn=_vol, now=time.time())
         out = out + "\n             UNUSED " + PRICES_IN + " = " + str(round(usd,2))
         if deriv:
             out = out + "\n   OPTIONS/SHORTS/ORDERS = " + str(round(deriv, 2)) + "  (/positions)"
@@ -797,7 +798,8 @@ async def totals_user_scores2(message: types.Message):
                 user_member = await bot.get_chat_member(chat_id, user_id)
                 js = json.loads(value)
                 score_live = get_users_live_value(chat_id, user_id) + derivcore.value(
-                    r, chat_id, user_id, lambda c: float(get_bn_price(c, PRICES_IN) or 0))
+                    r, chat_id, user_id, lambda c: float(get_bn_price(c, PRICES_IN) or 0),
+                    vol_fn=_vol, now=time.time())
                 score_usd = float(js[PRICES_IN.lower()])
                 score_usd_str = str(round_sense(score_usd)).ljust(8, ' ')
                 trades_used = int(js["trades"])
