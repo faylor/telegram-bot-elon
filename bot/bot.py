@@ -86,7 +86,7 @@ BAGS WALLET (Advanced - Per Chat):
     Bets that it falls/rises: /put or /call for buttons, or type /put xrp -3% 3d 1000 (any order)
     Short: /short (buttons) or /short sol 25%   close: /cover sol
     Orders: /limitbuy /limitsell /stop (buttons) or /stop eth 2500
-    See them: /positions (with Cover / Cancel buttons)
+    See them: /positions (Sell options early, Cover shorts, Cancel orders)
     ** Score based on USD. 
 
 HODL WALLET (Basic - Warning Per User!):
