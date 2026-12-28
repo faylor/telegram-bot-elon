@@ -9,7 +9,7 @@ before them. Keep this module free of imports that register handlers.
   /call btc +10% 7d 25%
   /short sol 200|25%          /cover sol | /cover 7
   /limitbuy btc 60000 200|25% /limitsell btc 80000 [50%]   /stop btc 55000 [100%]
-  /positions                  /cancelorder 7   (orders only)
+  /positions                  /cancelorder 7   (orders only)   /sellopt 3 (sell an option early)
 """
 import asyncio
 import html
@@ -453,6 +453,9 @@ async def _positions_view(chat_id, user_id):
         left = max(0, c["expires"] - now) / 3600
         worth = d.option_mark(c, p, await _run(_vol, c["coin"]), now) if p else 0
         payout = d.option_payoff(c, p) if p else 0
+        if p:
+            buttons.append(types.InlineKeyboardButton(f"💵 Sell #{c['id']} for {_usd(worth / d.HOUSE_EDGE)}",
+                                                      callback_data=f"q|{user_id}|s|{c['id']}"))
         lines.append(f"📜 #{c['id']} {c['kind'].upper()} {c['coin'].upper()} @ {_usd(c['strike'])} "
                      f"x{round_sense(c['qty'])} · now {_usd(p)} · worth {_usd(worth)} (paid {_usd(c['paid'])}, "
                      f"pays {_usd(payout)} if it ended now) · {left:.0f}h left")
@@ -475,6 +478,27 @@ async def _positions_view(chat_id, user_id):
     return "\n".join(lines), kb
 
 
+async def _sell_option(chat_id, user_id, ref):
+    book = d.load(r, chat_id, user_id)
+    c = next((x for x in book["options"] if str(x["id"]) == str(ref).strip()), None)
+    if c is None:
+        return None
+    price = await _run(_price, c["coin"])
+    if not price:
+        return {"type": "no_price", "coin": c["coin"]}
+    vol = await _run(_vol, c["coin"])
+    return d.sell_option(r, chat_id, user_id, ref, price, vol, time.time())
+
+
+@dp.message_handler(commands=['sellopt', 'selloption'])
+async def sell_option_cmd(message: types.Message):
+    args = message.get_args().split()
+    if not args:
+        return await message.reply("/sellopt ID  sells an option back early (ids in /positions, or tap Sell there)")
+    event = await _sell_option(str(message.chat.id), str(message.from_user.id), args[0].lstrip("#"))
+    await message.reply(_describe(event) if event else "No open option with that id. See /positions")
+
+
 @dp.message_handler(commands=['positions', 'pos'])
 async def positions(message: types.Message):
     text, kb = await _positions_view(str(message.chat.id), str(message.from_user.id))
@@ -491,7 +515,10 @@ async def positions_buttons(call: types.CallbackQuery):
     note = None
     if act == "x":
         return await _close(call)
-    if act == "c":
+    if act == "s":
+        event = await _sell_option(chat_id, owner, ref)
+        note = _describe(event) if event else "Already gone."
+    elif act == "c":
         events = await _run(d.cover, r, chat_id, owner, _price, ref)
         note = "\n".join(_describe(e) for e in events) if events else "Already closed."
     elif act == "o":
@@ -781,6 +808,16 @@ def _describe(e, who=""):
                     f"expired in the money at {_usd(e['price'])}: paid out {_usd(e['payout'])} ({sign(e['pnl'])})")
         return (f"🫠 {who}#{e['id']} {e['kind'].upper()} {e['coin'].upper()} @ {_usd(e['strike'])} "
                 f"expired worthless at {_usd(e['price'])} ({sign(e['pnl'])})")
+    if t == "option_sold":
+        return (f"💵 {who}#{e['id']} sold the {e['kind'].upper()} {e['coin'].upper()} @ {_usd(e['strike'])} "
+                f"early for {_usd(e['proceeds'])} ({sign(e['pnl'])})")
+    if t == "option_expiring":
+        side = "in the money" if e["payout_now"] > 0 else "out of the money"
+        pays = f"pays {_usd(e['payout_now'])} if it ended now" if e["payout_now"] > 0 else \
+            f"pays nothing unless {e['coin'].upper()} gets {'below' if e['kind'] == 'put' else 'above'} {_usd(e['strike'])}"
+        return (f"⏳ {who}#{e['id']} {e['kind'].upper()} {e['coin'].upper()} @ {_usd(e['strike'])} expires in "
+                f"{e['hours']:.0f}h. {e['coin'].upper()} is {_usd(e['price'])}, {side}: {pays}. "
+                f"Paid {_usd(e['paid'])}. Sell it early from /positions.")
     if t == "short_liquidated":
         return (f"💥 {who}#{e['id']} SHORT {e['coin'].upper()} LIQUIDATED at {_usd(e['price'])} "
                 f"({sign(e['pnl'])})")

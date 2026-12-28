@@ -244,3 +244,31 @@ class OptionValue(unittest.TestCase):
         self.assertEqual(d.value(r, CHAT, AL, spot, vol_fn=lambda coin: 0.8, now=3 * DAY), 0)
         self.assertAlmostEqual(d.value(r, CHAT, AL, lambda coin: 90.0, vol_fn=lambda coin: 0.8, now=3 * DAY),
                                5 * c["qty"])
+
+
+class SellEarlyAndWarn(unittest.TestCase):
+    def setUp(self):
+        self.r = FakeRedis()
+        g.get_user_bag_score(self.r, CHAT, AL)
+        self.c = d.open_option(self.r, CHAT, AL, "put", "btc", 100.0, 95.0, 3, 100, 0.8, now=0)
+
+    def test_sell_back_at_fair_less_edge(self):
+        fair = d.option_mark(self.c, 90.0, 0.8, DAY)
+        e = d.sell_option(self.r, CHAT, AL, self.c["id"], 90.0, 0.8, DAY)
+        self.assertAlmostEqual(e["proceeds"], fair / d.HOUSE_EDGE)
+        self.assertAlmostEqual(balance(self.r), 900 + fair / d.HOUSE_EDGE)
+        self.assertFalse(d.has_anything(self.r, CHAT, AL))
+        self.assertIsNone(d.sell_option(self.r, CHAT, AL, self.c["id"], 90.0, 0.8, DAY))
+
+    def test_cut_a_loser_early_keeps_something(self):
+        e = d.sell_option(self.r, CHAT, AL, self.c["id"], 100.0, 0.8, DAY)   # still out of the money
+        self.assertGreater(e["proceeds"], 0)
+        self.assertLess(e["pnl"], 0)
+
+    def test_warning_once_before_expiry(self):
+        self.assertEqual(d.process(self.r, CHAT, AL, lambda coin: 99.0, now=DAY), [])
+        events = d.process(self.r, CHAT, AL, lambda coin: 99.0, now=3 * DAY - 5 * 3600)
+        self.assertEqual(events[0]["type"], "option_expiring")
+        self.assertEqual(events[0]["payout_now"], 0)
+        self.assertEqual(d.process(self.r, CHAT, AL, lambda coin: 99.0, now=3 * DAY - 4 * 3600), [])
+        self.assertEqual(d.process(self.r, CHAT, AL, lambda coin: 99.0, now=3 * DAY)[0]["type"], "option_expired")

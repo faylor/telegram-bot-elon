@@ -321,11 +321,21 @@ def _triggered(order, price):
 # ---------- the 5-minute check ----------
 
 def process(r, chat_id, user_id, price_fn, now):
-    """Settle expired options, liquidate shorts, fill triggered orders. Returns events."""
+    """Settle expired options, warn about ones expiring within WARN_HOURS, liquidate
+    shorts, fill triggered orders. Returns events."""
     book = load(r, chat_id, user_id)
     events = []
     for contract in list(book["options"]):
         if now < contract["expires"]:
+            if not contract.get("warned") and contract["expires"] - now <= WARN_HOURS * 3600:
+                price = price_fn(contract["coin"])
+                if price:
+                    contract["warned"] = True
+                    events.append({"type": "option_expiring", "id": contract["id"],
+                                   "kind": contract["kind"], "coin": contract["coin"],
+                                   "strike": contract["strike"], "price": price,
+                                   "hours": (contract["expires"] - now) / 3600,
+                                   "payout_now": option_payoff(contract, price), "paid": contract["paid"]})
             continue
         price = price_fn(contract["coin"])
         if not price:
@@ -362,6 +372,28 @@ def option_mark(contract, price, vol=None, now=None):
     if vol and days_left > 0:
         return bs_price(contract["kind"], price, contract["strike"], days_left, vol) * contract["qty"]
     return option_payoff(contract, price)
+
+
+def sell_option(r, chat_id, user_id, ref, price, vol, now):
+    """Sell an open option back before expiry at its fair value less the house edge
+    (the mirror of buying: buy at fair x 1.10, sell at fair / 1.10).
+    Returns an event, or None if there's no such option."""
+    book = load(r, chat_id, user_id)
+    for c in book["options"]:
+        if str(c["id"]) == str(ref).strip():
+            fair = option_mark(c, price, vol, now)
+            proceeds = fair / HOUSE_EDGE
+            gamecore.update_parking(r, chat_id, fair - proceeds)
+            result = gamecore.user_spent_usd(r, chat_id, user_id, -proceeds, c["coin"])
+            book["options"].remove(c)
+            save(r, chat_id, user_id, book)
+            return {"type": "option_sold", "id": c["id"], "kind": c["kind"], "coin": c["coin"],
+                    "strike": c["strike"], "price": price, "proceeds": proceeds,
+                    "pnl": proceeds - c["paid"], "balance": result[0] if result else None}
+    return None
+
+
+WARN_HOURS = 6
 
 
 def value(r, chat_id, user_id, price_fn, vol_fn=None, now=None):

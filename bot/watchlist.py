@@ -24,6 +24,14 @@ async def send_price_of(message: types.Message, regexp_command):
         # _, c, c24, _ = get_price(symbol)
         # price_gecko, btc_price = get_simple_price_gecko(symbol)
         price_bn = get_bn_price(symbol)
+        if not price_bn:
+            gecko = get_simple_price_gecko(symbol)
+            usd = gecko[0] if isinstance(gecko, tuple) else 0
+            if usd:
+                return await message.reply(f"CoinGecko - {symbol}: ${round_sense_str(usd)} "
+                                           f"(not on Binance, so it can't be traded in the game)")
+            return await message.reply(f"No price for {symbol.upper()}: Binance doesn't list it and "
+                                       f"CoinGecko didn't recognise the ticker.")
         price_bn_btc = get_bn_price(symbol, "BTC")
         # data = coin_price_realtime(symbol, "USDT,BTC")
         # if data is not None:
@@ -43,7 +51,8 @@ async def send_price_of(message: types.Message, regexp_command):
         #     c_btc = 0
         #     c24_btc = 0
         await bot.send_message(chat_id=message.chat.id, 
-                                text=f"Binance - {symbol}: ${round_sense_str(price_bn)}  {round_sense_str(price_bn_btc)}BTC", 
+                                text=f"Binance - {symbol}: ${round_sense_str(price_bn)}"
+                                     + (f"  {round_sense_str(price_bn_btc)}BTC" if price_bn_btc else ""), 
         parse_mode="HTML")
         saved = r.get("At_" + symbol.lower() + "_" + message.from_user.mention)
         if saved is not None:
@@ -55,7 +64,7 @@ async def send_price_of(message: types.Message, regexp_command):
             else:
                 saved = float(saved)
                 saved_btc = 0
-            changes = round(100 * (p - saved) / saved, 2)
+            changes = round(100 * (price_bn - saved) / saved, 2)   # was an undefined name
             await bot.send_message(chat_id=message.chat.id, text=f"You marked at ${saved} and {saved_btc}BTC, changed by {changes}%", parse_mode="HTML")
         # Price lookups end with the 24h price card (was a full Fibonacci chart).
         await send_chart(message, chartcore.spark_png, regexp_command.group(1).split()[:1] or [symbol])
