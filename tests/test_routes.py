@@ -12,7 +12,7 @@ import unittest
 ROOT = os.path.join(os.path.dirname(__file__), "..", "bot")
 # registration order: modules imported at the top of bot.py, then bot.py's own handlers
 ORDER = ["trading", "quicktrade", "usage", "shoppinglist", "watchalts", "watchlist", "wallet",
-         "virtualwallet", "bets", "user", "chart", "bn_wallet", "robot", "bot"]
+         "virtualwallet", "bets", "user", "chart", "bn_wallet", "doombot", "robot", "bot"]
 
 
 def _handlers():
@@ -76,7 +76,7 @@ class Routes(unittest.TestCase):
         "/limitbuy btc 60000 $200": "trading.limit_buy", "/trade": "trading.trade_menu",
         "/chart ai": "chart.chart", "/chart sol 4h": "chart.chart", "/$btc": "watchlist.sorted_prices",
         "/+ m&s sandwich": "shoppinglist.add_to_shop", "/- 2": "shoppinglist.remove_from_shop",
-        "/robot": "robot.robot_status", "/red": "bot.send_red", "/help": "bot.send_help",
+        "/robot": "robot.robot_status", "/doombot": "doombot.doom_status", "/red": "bot.send_red", "/help": "bot.send_help",
     }
 
     def test_routes(self):

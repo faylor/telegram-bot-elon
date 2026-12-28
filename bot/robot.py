@@ -53,6 +53,7 @@ from . import derivcore
 from .trading import _vol, _price
 from . import robotcore as rc
 from . import chartcore
+from . import doombot
 import datetime
 import html
 import random
@@ -185,6 +186,7 @@ async def _buy(chat_id, user_id, symbol, price, line, spend=None, exits=None):
         await bot.send_message(chat_id, f"{ROBOT_NAME}: out of trades. Even robots have limits. 😤")
         return None
     spend = min(float(usd), spend) if spend else float(usd)
+    worth = float(usd) + float(get_users_live_value(chat_id, user_id) or 0)   # before buying, for DoomBot
     bought = gamecore.buy(r, chat_id, user_id, symbol, spend, price)
     if bought is None:
         return None
@@ -197,6 +199,7 @@ async def _buy(chat_id, user_id, symbol, price, line, spend=None, exits=None):
             f"<i>{html.escape(line)}</i>\n"
             + (exits or f"Selling at +{TAKE_PROFIT:g}% or -{STOP_LOSS:g}%. Catch me if you can."))
     await bot.send_message(chat_id, text, parse_mode="HTML")
+    await doombot.mirror(chat_id, "buy", symbol, spend, price, moon_worth=worth)
     return True
 
 
@@ -220,6 +223,8 @@ async def _sell(chat_id, user_id, symbol, coins, buy_price, price, reason):
             f"{'Profit' if pnl >= 0 else 'Loss'}: {round_sense(pnl)} {PRICES_IN} · "
             f"bag now {round_sense(new_balance)} {PRICES_IN} · trades used {trades_count}\n{mood}")
     await bot.send_message(chat_id, text, parse_mode="HTML")
+    if reason != "half":
+        await doombot.mirror(chat_id, "sell", symbol, price=price)
     return True
 
 
@@ -382,6 +387,7 @@ async def _pro_step(chat_id, user_id, state, cfg, force_pick=False):
             events = await run(derivcore.cover, r, chat_id, user_id, _price, str(sh["id"]))
             for e in events:
                 if e["type"] == "short_closed":
+                    await doombot.mirror(chat_id, "cover", sh["coin"], price=e["price"])
                     await bot.send_message(chat_id, f"{ROBOT_NAME} covered its <b>{sh['coin'].upper()}</b> short "
                                            f"@ {round_sense(e['price'])}: {round_sense(e['pnl'])} {PRICES_IN} "
                                            f"{'🦈 Smelled blood.' if e['pnl'] >= 0 else '🌊 Wrong tide.'}",
@@ -422,6 +428,7 @@ async def _pro_step(chat_id, user_id, state, cfg, force_pick=False):
                     await bot.send_message(chat_id, f"{ROBOT_NAME} <b>shorted {a['symbol'].upper()}</b> "
                                            f"@ {round_sense(a['close'])} with {round_sense(stake)} {PRICES_IN} "
                                            f"(below its averages, RSI {a['rsi']:.0f}). 🦈", parse_mode="HTML")
+                    await doombot.mirror(chat_id, "short", a["symbol"], stake, a["close"])
         return
     if state.get("mode") == "bear":
         await bot.send_message(chat_id, f"{ROBOT_NAME}: BTC is back above its averages. Shopping time. 🛒")
@@ -485,6 +492,7 @@ async def _maybe_put(chat_id, user_id, candidates, picked, min_change=None):
         f"{ROBOT_NAME}: {c['symbol'].upper()} +{c['change_24h']}% in a day? That's not a chart, "
         f"it's a cliff edge. Bought a <b>PUT</b> @ {round_sense(strike)} for {round_sense(spend)} "
         f"{PRICES_IN}, 3 days. 📉🍿", parse_mode="HTML")
+    await doombot.mirror(chat_id, "put", c["symbol"], spend, c["price"], days=3, strike_pct=10)
 
 
 async def ladder(chat_id):
@@ -526,7 +534,7 @@ async def daily_recap(chat_id, force=False):
     lines = []
     for i, (name, total, uid) in enumerate(rows):
         tag = medals[i] if i < 3 else f"{i + 1}."
-        bot_mark = " 🤖" if uid == str(me) else ""
+        bot_mark = " 🤖" if uid == str(me) else " 👿" if doombot.is_doom(uid) else ""
         lines.append(f"{tag} {html.escape(name)}{bot_mark}  {round_sense(total)}")
     rank = next((i + 1 for i, row in enumerate(rows) if row[2] == str(me)), None)
     summary = "; ".join(f"{i + 1}. {n} {round(t)}" for i, (n, t, _) in enumerate(rows[:8]))

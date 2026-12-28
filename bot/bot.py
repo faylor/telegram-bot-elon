@@ -81,6 +81,7 @@ BAGS WALLET (Advanced - Per Chat):
     Give Everone 1000: /gimme
     View Ladder: /ladder
     Robot player: /robot (status)  /robotgo (make it trade now)  /robotlevel (1 Rookie, 2 Pro, 3 Shark)  /recap
+    Evil twin: /doombot  (does the opposite of every MoonBot trade; /doombot off to pause)
     Lazy mode: /trade  (buttons for everything below)
     Bets that it falls/rises: /put or /call for buttons, or type /put xrp -3% 3d 1000 (any order)
     Short: /short (buttons) or /short sol 25%   close: /cover sol
