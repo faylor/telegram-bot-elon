@@ -23,7 +23,7 @@ import time
 from aiogram import types
 
 from .bot import bot, dp, r
-from .keys import PRICES_IN, SCORE_KEY
+from .keys import FEE, PRICES_IN, SCORE_KEY
 from . import gamecore
 from . import derivcore
 from .prices import round_sense
@@ -99,7 +99,7 @@ async def mirror(chat_id, kind, coin, amount=0.0, price=None, days=3, strike_pct
         now = time.time()
         sym = coin.upper()
         if kind == "buy":
-            stake = min(amount, _cash(chat_id))
+            stake = min(amount, _cash(chat_id) / (1 + FEE))   # a short also pays the fee on top
             if stake < 1:
                 return
             sh = derivcore.open_short(r, chat_id, DOOM_ID, coin, price, stake, now=now)

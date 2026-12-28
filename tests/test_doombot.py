@@ -57,7 +57,9 @@ class Mirror(unittest.TestCase):
 
     def test_stake_capped_by_cash_and_off_switch(self):
         self.run_("buy", "sol", 5000, 100.0, moon_worth=1000)
-        self.assertAlmostEqual(derivcore.load(self.r, CHAT, dm.DOOM_ID)["shorts"][0]["collateral"], 1000)
+        short = derivcore.load(self.r, CHAT, dm.DOOM_ID)["shorts"][0]
+        self.assertAlmostEqual(short["collateral"], 1000 / (1 + dm.FEE))     # all its cash, fee included
+        self.assertAlmostEqual(self.cash(), 0, places=6)
         dm._save(CHAT, {"on": False})
         self.run_("short", "eth", 10, 3000.0)
         self.assertIsNone(gamecore.get_position(self.r, CHAT, "eth", dm.DOOM_ID))
