@@ -13,7 +13,8 @@ It starts with as much as MoonBot is worth at that moment, for a fair head-to-he
 Stakes match MoonBot's in dollars, capped by DoomBot's cash. Settlement, liquidation
 and option expiry run through the normal 5-minute trading loop.
 
-/doombot shows its bag; /doombot off|on per chat.
+/doombot shows its bag; /doombot off|on per chat; /doombot match sets its cash so
+its total equals MoonBot's (positions kept).
 """
 import asyncio
 import json
@@ -71,6 +72,33 @@ def ensure_bag(chat_id, starting):
     return False
 
 
+def has_bag(chat_id):
+    return r.get(SCORE_KEY.format(chat_id=str(chat_id), user_id=DOOM_ID)) is not None
+
+
+def player_worth(chat_id, user_id):
+    """Cash + coins at today's price + options/shorts/orders, as on the ladder."""
+    chat_id, user_id = str(chat_id), str(user_id)
+    _, cash, _ = gamecore.get_user_bag_score(r, chat_id, user_id)
+    coins = sum(float(pos["coins"]) * (_price(c) or 0) for c, pos in gamecore.list_positions(r, chat_id, user_id))
+    return float(cash or 0) + coins + derivcore.value(r, chat_id, user_id, _price, vol_fn=_vol, now=time.time())
+
+
+def match(chat_id, moon_id):
+    """Top DoomBot's cash up (or down) so its total equals MoonBot's. Returns
+    (moon total, doom total before, doom total after)."""
+    chat_id = str(chat_id)
+    moon = player_worth(chat_id, moon_id)
+    ensure_bag(chat_id, moon)
+    before = player_worth(chat_id, DOOM_ID)
+    key = SCORE_KEY.format(chat_id=chat_id, user_id=DOOM_ID)
+    js = json.loads(r.get(key))
+    cash = float(js[PRICES_IN.lower()])
+    js[PRICES_IN.lower()] = round(max(0.0, cash + moon - before), 2)
+    r.set(key, json.dumps(js))
+    return moon, before, player_worth(chat_id, DOOM_ID)
+
+
 def _cash(chat_id):
     _, cash, _ = gamecore.get_user_bag_score(r, str(chat_id), DOOM_ID)
     return float(cash or 0)
@@ -86,7 +114,10 @@ async def mirror(chat_id, kind, coin, amount=0.0, price=None, days=3, strike_pct
     try:
         if not enabled(chat_id):
             return
-        if moon_worth is not None and ensure_bag(chat_id, moon_worth):
+        if not has_bag(chat_id):
+            if moon_worth is None:
+                return  # never start with the default new-player bag: wait for MoonBot's worth
+            ensure_bag(chat_id, moon_worth)
             await _say(chat_id, f"I'm awake. Starting with {round_sense(moon_worth)} {PRICES_IN}, same as "
                                 "MoonBot. Whatever it does, I do the opposite. 😈")
         locked, _ = gamecore.is_account_locked(r, chat_id, DOOM_ID)
@@ -149,6 +180,13 @@ async def mirror(chat_id, kind, coin, amount=0.0, price=None, days=3, strike_pct
 async def doom_status(message: types.Message):
     chat_id = str(message.chat.id)
     arg = message.get_args().strip().lower()
+    if arg in ("match", "even", "reset"):
+        me = await bot.get_me()
+        loop = asyncio.get_event_loop()
+        moon, before, after = await loop.run_in_executor(None, match, chat_id, me.id)
+        return await message.reply(f"⚖️ Evened up: MoonBot is worth {round_sense(moon)} {PRICES_IN}, so "
+                                   f"{DOOM_NAME} went from {round_sense(before)} to {round_sense(after)} "
+                                   f"(cash adjusted, positions kept). May the better bot win.")
     if arg in ("off", "on"):
         state = _state(chat_id)
         state["on"] = arg == "on"

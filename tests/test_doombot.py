@@ -69,6 +69,25 @@ class Mirror(unittest.TestCase):
         self.assertFalse(dm.ensure_bag(CHAT, 1))
         self.assertAlmostEqual(self.cash(), 8643.2)
 
+    def test_no_default_bag_without_moonbot_worth(self):
+        self.run_("put", "sol", 100, 100.0)            # first move isn't a buy, no worth given
+        self.assertFalse(dm.has_bag(CHAT))
+        self.run_("put", "sol", 100, 100.0, moon_worth=7000)
+        self.assertTrue(dm.has_bag(CHAT))
+        self.assertAlmostEqual(dm.player_worth(CHAT, dm.DOOM_ID), 7000, delta=15)   # call at fair value
+
+    def test_match_evens_the_totals_and_keeps_positions(self):
+        moon = "12345"
+        gamecore.get_user_bag_score(self.r, CHAT, moon)               # $1000
+        gamecore.buy(self.r, CHAT, moon, "eth", 400, 3000.0)          # cash 600 + 400 in ETH
+        dm.ensure_bag(CHAT, 250)
+        self.run_("buy", "sol", 100, 100.0)                           # a short on SOL
+        moon_total, before, after = dm.match(CHAT, moon)
+        self.assertAlmostEqual(moon_total, 1000)
+        self.assertLess(before, 300)
+        self.assertAlmostEqual(after, 1000, places=2)
+        self.assertEqual(len(derivcore.load(self.r, CHAT, dm.DOOM_ID)["shorts"]), 1)
+
     def test_name_lookup(self):
         member = asyncio.run(dm.bot.get_chat_member(CHAT, dm.DOOM_ID))
         self.assertEqual(member.user.first_name, "DoomBot")
