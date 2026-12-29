@@ -203,6 +203,11 @@ async def _buy(chat_id, user_id, symbol, price, line, spend=None, exits=None):
     return True
 
 
+async def _worth(chat_id, user_id):
+    """MoonBot's total, for DoomBot's starting bag."""
+    return await asyncio.get_event_loop().run_in_executor(None, doombot.player_worth, chat_id, user_id)
+
+
 async def _sell(chat_id, user_id, symbol, coins, buy_price, price, reason):
     sold = gamecore.sell(r, chat_id, user_id, symbol, coins, price, buy_price=buy_price)
     if "error" in sold:
@@ -224,7 +229,7 @@ async def _sell(chat_id, user_id, symbol, coins, buy_price, price, reason):
             f"bag now {round_sense(new_balance)} {PRICES_IN} · trades used {trades_count}\n{mood}")
     await bot.send_message(chat_id, text, parse_mode="HTML")
     if reason != "half":
-        await doombot.mirror(chat_id, "sell", symbol, price=price)
+        await doombot.mirror(chat_id, "sell", symbol, price=price, moon_worth=await _worth(chat_id, user_id))
     return True
 
 
@@ -387,7 +392,8 @@ async def _pro_step(chat_id, user_id, state, cfg, force_pick=False):
             events = await run(derivcore.cover, r, chat_id, user_id, _price, str(sh["id"]))
             for e in events:
                 if e["type"] == "short_closed":
-                    await doombot.mirror(chat_id, "cover", sh["coin"], price=e["price"])
+                    await doombot.mirror(chat_id, "cover", sh["coin"], price=e["price"],
+                                         moon_worth=await _worth(chat_id, user_id))
                     await bot.send_message(chat_id, f"{ROBOT_NAME} covered its <b>{sh['coin'].upper()}</b> short "
                                            f"@ {round_sense(e['price'])}: {round_sense(e['pnl'])} {PRICES_IN} "
                                            f"{'🦈 Smelled blood.' if e['pnl'] >= 0 else '🌊 Wrong tide.'}",
@@ -428,7 +434,8 @@ async def _pro_step(chat_id, user_id, state, cfg, force_pick=False):
                     await bot.send_message(chat_id, f"{ROBOT_NAME} <b>shorted {a['symbol'].upper()}</b> "
                                            f"@ {round_sense(a['close'])} with {round_sense(stake)} {PRICES_IN} "
                                            f"(below its averages, RSI {a['rsi']:.0f}). 🦈", parse_mode="HTML")
-                    await doombot.mirror(chat_id, "short", a["symbol"], stake, a["close"])
+                    await doombot.mirror(chat_id, "short", a["symbol"], stake, a["close"],
+                                         moon_worth=await _worth(chat_id, user_id))
         return
     if state.get("mode") == "bear":
         await bot.send_message(chat_id, f"{ROBOT_NAME}: BTC is back above its averages. Shopping time. 🛒")
@@ -492,7 +499,8 @@ async def _maybe_put(chat_id, user_id, candidates, picked, min_change=None):
         f"{ROBOT_NAME}: {c['symbol'].upper()} +{c['change_24h']}% in a day? That's not a chart, "
         f"it's a cliff edge. Bought a <b>PUT</b> @ {round_sense(strike)} for {round_sense(spend)} "
         f"{PRICES_IN}, 3 days. 📉🍿", parse_mode="HTML")
-    await doombot.mirror(chat_id, "put", c["symbol"], spend, c["price"], days=3, strike_pct=10)
+    await doombot.mirror(chat_id, "put", c["symbol"], spend, c["price"], days=3, strike_pct=10,
+                         moon_worth=await _worth(chat_id, user_id))
 
 
 async def ladder(chat_id):
